@@ -167,7 +167,14 @@ architecture Behavioral of SCALER is
     -- A target that the host wrote after the last switch at a frame number. A target that is not written again does
     -- not start a switch: the host can select the bank before it writes the target (as with the equality that was
     -- here before), or after.
-    signal target_reg: std_logic_vector(31 downto 0) := (others => '0'); -- gain_bank_switch_frame_number, in this clock domain
+    -- gain_bank_switch_frame_number and next_gain_bank come from the clock of the host port, and their paths have no timing
+    -- constraint: two registers bring them to this clock, and only the registers are compared. (A first version
+    -- compared the first register with the host register itself: where that path was longer than the path to the
+    -- register, the change was not seen and the switch was lost, on some channelizers of each build.)
+    signal target_meta, target_reg, target_prev: std_logic_vector(31 downto 0) := (others => '0');
+    signal next_bank_meta, next_bank_reg: std_logic := '0';
+    attribute ASYNC_REG: string;
+    attribute ASYNC_REG of target_meta, target_reg, next_bank_meta, next_bank_reg: signal is "TRUE";
     signal target_written, target_ready: std_logic := '0';
     signal target_stable_ctr: unsigned(7 downto 0) := (others => '0'); -- clocks since the last change of the target, to 255
     signal switch_at_integration: std_logic;
@@ -892,11 +899,11 @@ coeff_ram_addr <= (current_gain_bank & std_logic_vector(word_ctr));
                         end if;
                     elsif synchronize_gain_bank_switch='0' then
                         current_gain_bank <= next_gain_bank;
-                    elsif target_ready='1' and target_reached='1' and next_gain_bank /= current_gain_bank then
+                    elsif target_ready='1' and target_reached='1' and next_bank_reg /= current_gain_bank then
                         -- Frame-number mode: at the end of the target frame, or of the frame in progress if the target is past
                         -- (the host selected the bank or wrote the target too late). Before, a late selection waited for the
                         -- counter to come back to the target: 6 hours.
-                        current_gain_bank <= next_gain_bank;
+                        current_gain_bank <= next_bank_reg;
                         target_written <= '0'; -- the next switch needs a new target
                         if target_exact='0' then
                             gain_switch_late <= '1';
@@ -921,8 +928,12 @@ coeff_ram_addr <= (current_gain_bank & std_logic_vector(word_ctr));
             target_exact <= to_std_logic(target_diff = 0);
             -- The host writes the target one byte at a time, from another clock: the target is used when it is the same
             -- for 255 clocks (much less than a frame, much more than a write).
-            target_reg <= gain_bank_switch_frame_number;
-            if target_reg /= gain_bank_switch_frame_number then
+            target_meta <= gain_bank_switch_frame_number;
+            target_reg <= target_meta;
+            target_prev <= target_reg;
+            next_bank_meta <= next_gain_bank;
+            next_bank_reg <= next_bank_meta;
+            if target_reg /= target_prev then
                 target_written <= '1';
                 target_stable_ctr <= (others => '0');
             elsif target_stable_ctr /= 255 then
