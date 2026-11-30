@@ -791,7 +791,8 @@ architecture impl of chFPGA is
 
 	signal ct_out_tdata: std_logic_vector(CT_OUT_WIDTH - 1 downto 0); -- TODO: parametrize this, even if this is mostly fixed for the platform
 	-- Output of the corner-turn engine with the exponent bits, and the exponent bits alone (sample n of ct_out_tdata, which has 8 bits, has EXPONENT_BITS + 1 bits from bit (EXPONENT_BITS + 1) * n: the exponent, and above it the bit that tells that the bin has an exponent)
-	signal ct_out_full_tdata: std_logic_vector(NUMBER_OF_CHANNELIZERS * CT_IN_WIDTH - 1 downto 0);
+	-- BCT (ICE, KC705) gives 4 + 4 bits for each bin from words of 8 + 8 bits: its output is not as wide as its input.
+	signal ct_out_full_tdata: std_logic_vector(sel(CT_TYPE = BCT, CT_OUT_WIDTH, NUMBER_OF_CHANNELIZERS * CT_IN_WIDTH) - 1 downto 0);
 	signal ct_out_texp: std_logic_vector(FFT_INFO(FFT_TYPE).BINS_PER_WORD * NUMBER_OF_CHANNELIZERS * sel(EXPONENT_BITS > 0, EXPONENT_BITS + 1, 1) - 1 downto 0) := (others => '0');
 	signal ct_out_tvalid: std_logic;
 	signal ct_out_tlast: std_logic;
