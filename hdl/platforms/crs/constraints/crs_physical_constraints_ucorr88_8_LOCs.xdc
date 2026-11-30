@@ -229,3 +229,10 @@ set_property LOC DSP48E2_X1Y176 [get_cells chfpga0/*ucorr44_array0/corr_gen[3]*/
 set_property LOC DSP48E2_X2Y176 [get_cells chfpga0/*ucorr44_array0/corr_gen[3]*/*/dsp_gen[33].dsp1]
 set_property LOC DSP48E2_X1Y178 [get_cells chfpga0/*ucorr44_array0/corr_gen[3]*/*/dsp_gen[34].dsp1]
 set_property LOC DSP48E2_X2Y178 [get_cells chfpga0/*ucorr44_array0/corr_gen[3]*/*/dsp_gen[35].dsp1]
+
+# The three block RAMs of the FIFOs of the AXI DMAs have exactly the three block RAM sites of the TCPIPE pblock.
+# With the larger correlator the placer often fails to put them there ("BRAM area constraints are over utilized").
+# They get the sites that they have in the build with the 4-bit correlator.
+set_property LOC RAMB36_X2Y9 [get_cells -hierarchical -filter {NAME =~ zynq/axi_dma_0/*GEN_MM2S_FULL*I_DATA_FIFO*mem_reg* && REF_NAME == RAMB36E2}]
+set_property LOC RAMB36_X2Y10 [get_cells -hierarchical -filter {NAME =~ zynq/axi_dma_0/*GEN_S2MM_FULL*I_DATA_FIFO*mem_reg* && REF_NAME == RAMB36E2}]
+set_property LOC RAMB36_X2Y11 [get_cells -hierarchical -filter {NAME =~ zynq/axi_dma_1/*GEN_S2MM_FULL*I_DATA_FIFO*mem_reg* && REF_NAME == RAMB36E2}]

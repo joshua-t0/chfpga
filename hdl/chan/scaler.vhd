@@ -164,6 +164,12 @@ architecture Behavioral of SCALER is
     signal target_reached, target_exact: std_logic := '0'; -- the frame in progress is at or past the target; is the target
     signal gain_switch_frame: unsigned(31 downto 0) := (others => '0'); -- number of the frame at the end of which the gain bank changed last
     signal gain_switch_late, gain_switch_late_reset: std_logic := '0';
+    -- A target that the host wrote after the last switch at a frame number. A target that is not written again does
+    -- not start a switch: the host can select the bank before it writes the target (as with the equality that was
+    -- here before), or after.
+    signal target_reg: std_logic_vector(31 downto 0) := (others => '0'); -- gain_bank_switch_frame_number, in this clock domain
+    signal target_written, target_ready: std_logic := '0';
+    signal target_stable_ctr: unsigned(7 downto 0) := (others => '0'); -- clocks since the last change of the target, to 255
     signal switch_at_integration: std_logic;
 
     signal bypass_scaler: std_logic;
@@ -353,12 +359,12 @@ begin
 -- |          |  2     |  7      | stats_capture                     | '0' clears the stats_done flag. when '1', the stats are captured and stats_done is set to '1' when the next frame block completes |
 -- |          |        |  6      | symmetric_saturation              | When '1', negative values will saturate to -127 (8-bit mode) or -7 (4-bit mode). Otherwise they saturate on -128 and -8 respectively. |
 -- |          |        |  5      | zero_on_saturation                | When '1', the real/imaginary pairs are zeroed if either the real part or imaginary part encounters an overflow. |
--- |          |        |  4      | synchronize_gain_bank_switch      | When '1', the target gain bank is activated at the end of the target frame, or of the frame in progress if the target is past (see gain_switch_late). Was: only when the target frame number has been reached   |
+-- |          |        |  4      | synchronize_gain_bank_switch      | When '1', the target gain bank is activated at the end of the target frame, or of the frame in progress if the target is past (see gain_switch_late). A switch needs a target that was written after the last switch. |
 -- |          |        |  3      | fifo_overflow_reset               | Resets the fifo_overflow_sticky status bit                                                       |
 -- |          |        |  2      | stats_single_bin                  | When '1', overflow stats operate only on bin specified in stats_bin_number                       |
 -- |          |        |  1:0    | rounding_mode                     | Specifies the type of rounding: '00' = No rounding (truncation), '01' = standard rounding (ties always round up), '10' = convergent rounding (ties round toward the even values) |
 -- |          | 3:5    | 23:0    | stats_frame_count                 | Number of frames to include in the statistics. 1 = 1 frame.                                      |
--- |          | 6:9    | 31:0    | gain_bank_switch_frame_number     | Target frame number at which the next gain bank will be activated.                               |
+-- |          | 6:9    | 31:0    | gain_bank_switch_frame_number     | Target frame number at which the next gain bank will be activated. Write the 4 bytes in one command, before or after next_gain_bank. |
 -- |          | 10     |  7      | use_float_gains                   | When '1', bin-specific log gain is encoded in the upper 5 bits of the gain. For real gains only |
 -- |          |        |  6      | mon_reset_stats                   | Reset mon_packet_length and mon_packet_ctr                                                       |
 -- |          |        |  5      | mon_ctrl                          | Monitor control signal                                                                           |
@@ -391,7 +397,7 @@ begin
 -- |          | 18     |  0      | gain_switch_armed                 | '1' while switch_at_integration is set and the next gain bank is not yet the current one |
 -- |          |        |  5      | exponent_controls                 | '1': the build has exponent_max and the table of the bins with no exponent (control byte 14) |
 -- |          |        |  4:2    | exponent_bits                     | EXPONENT_BITS: bits of the exponent of a bin in the exponent mode. 0: the build does not have the exponent mode. |
--- |          |        |  1      | gain_switch_late                  | Set when a switch at a frame number (synchronize_gain_bank_switch) came after its target frame, because the bank was selected too late. Cleared by gain_switch_late_reset. |
+-- |          |        |  1      | gain_switch_late                  | Set when a switch at a frame number (synchronize_gain_bank_switch) came after its target frame, because the bank was selected or the target was written too late. Cleared by gain_switch_late_reset. |
 -- |          | 19:22  | 31:0    | gain_switch_frame                 | Number of the frame at the end of which the gain bank changed last: the target frame for a switch that was on time. The next frame is the first one with the new bank. |
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -884,12 +890,15 @@ coeff_ram_addr <= (current_gain_bank & std_logic_vector(word_ctr));
                         if integ_last_frame then
                             current_gain_bank <= next_gain_bank;
                         end if;
-                    elsif synchronize_gain_bank_switch='0' or target_reached='1' then
-                        -- Frame-number mode: at the end of the target frame, or of the frame in progress if the target is past
-                        -- (the host selected the bank too late). Before, a late selection waited for the counter to come back
-                        -- to the target: 6 hours.
+                    elsif synchronize_gain_bank_switch='0' then
                         current_gain_bank <= next_gain_bank;
-                        if synchronize_gain_bank_switch='1' and target_exact='0' and next_gain_bank /= current_gain_bank then
+                    elsif target_ready='1' and target_reached='1' and next_gain_bank /= current_gain_bank then
+                        -- Frame-number mode: at the end of the target frame, or of the frame in progress if the target is past
+                        -- (the host selected the bank or wrote the target too late). Before, a late selection waited for the
+                        -- counter to come back to the target: 6 hours.
+                        current_gain_bank <= next_gain_bank;
+                        target_written <= '0'; -- the next switch needs a new target
+                        if target_exact='0' then
                             gain_switch_late <= '1';
                         end if;
                     end if;
@@ -907,9 +916,19 @@ coeff_ram_addr <= (current_gain_bank & std_logic_vector(word_ctr));
 
             -- The frame in progress against the target, modulo 2^32: at or past it if the difference is not negative as
             -- a signed number. Two registers: the result is used only at the end of the frame.
-            target_diff <= frame_ctr - unsigned(gain_bank_switch_frame_number);
+            target_diff <= frame_ctr - unsigned(target_reg);
             target_reached <= not target_diff(31);
             target_exact <= to_std_logic(target_diff = 0);
+            -- The host writes the target one byte at a time, from another clock: the target is used when it is the same
+            -- for 255 clocks (much less than a frame, much more than a write).
+            target_reg <= gain_bank_switch_frame_number;
+            if target_reg /= gain_bank_switch_frame_number then
+                target_written <= '1';
+                target_stable_ctr <= (others => '0');
+            elsif target_stable_ctr /= 255 then
+                target_stable_ctr <= target_stable_ctr + 1;
+            end if;
+            target_ready <= target_written and to_std_logic(target_stable_ctr = 255);
 
             -- Pipeline the data to compensate for the RAM access latency to
             -- the coefficients arrive at the same time as their corresponding
@@ -1106,7 +1125,7 @@ coeff_ram_addr <= (current_gain_bank & std_logic_vector(word_ctr));
                 word_ctr <= (others=> '0');
                 frame_ctr <= unsigned(FRAME_CTR_RESET_VALUE);
                 gain_switch_late <= '0';
-                current_gain_bank <= '0';
+                current_gain_bank <= '0'; -- target_written stays: the host can write the target while the scaler is in reset
                 current_gain_bank_dly1 <= '0';
                 current_gain_bank_dly2 <= '0';
             end if; -- IF RST

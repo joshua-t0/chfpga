@@ -629,7 +629,7 @@ architecture impl of chFPGA is
 	signal integ_last_frame_reg: std_logic_vector(0 to 1) := "00";
 	-- Features of a correlator on the same board and the same clock as the channelizers (corr8): the gain bank switch at
 	-- the end of an integration
-	constant LOCAL_CORR: boolean := CORR_TYPE = UCORR44 and CT_LEVEL = 1 and CT_CLK_SOURCE = ADC_CLK;
+	constant LOCAL_CORR: boolean := CORR_TYPE = UCORR44 and CT_TYPE = UCT and CT_LEVEL = 1 and CT_CLK_SOURCE = ADC_CLK; -- (not ice_corr16: BCT, and a Kintex-7)
 	-- The correlator on the board (corr8) has (8+8)-bit inputs for all the channelizers, with exact products and
 	-- wide sums (UCMAC88_ARRAY). It replaces the 4-bit correlator and its wide products.
 	-- Each bit of the sums needs RAM: with 22 + 22-bit cross-products and 26-bit autocorrelations the correlator has 72
@@ -801,12 +801,13 @@ architecture impl of chFPGA is
 	attribute equivalent_register_removal of chan_out_tdata, chan_out_tuser, chan_out_tvalid, chan_out_tlast: signal is "no";
 	attribute shreg_extract of chan_out_tdata, chan_out_tuser, chan_out_tvalid, chan_out_tlast: signal is "no";
 	
-	constant CT_OUT_BITS_PER_BIN: integer := CHAN_OUT_WIDTH / FFT_INFO(FFT_TYPE).BINS_PER_WORD; -- 4 + 4, or 8 + 8
+	constant CT_OUT_BITS_PER_BIN: integer := sel(WIDE_CORR, 8 + 8, 4 + 4); -- (not from CHAN_OUT_WIDTH: BCT gives 4 + 4 bits from words of 8 + 8)
 	constant CT_OUT_WIDTH: integer := FFT_INFO(FFT_TYPE).BINS_PER_WORD * CT_OUT_BITS_PER_BIN * NUMBER_OF_CHANNELIZERS; -- 
 
 	signal ct_out_tdata: std_logic_vector(CT_OUT_WIDTH - 1 downto 0); -- TODO: parametrize this, even if this is mostly fixed for the platform
 	-- Output of the corner-turn engine with the exponent bits, and the exponent bits alone (sample n of ct_out_tdata, which has 8 bits, has EXPONENT_BITS + 1 bits from bit (EXPONENT_BITS + 1) * n: the exponent, and above it the bit that tells that the bin has an exponent)
-	signal ct_out_full_tdata: std_logic_vector(NUMBER_OF_CHANNELIZERS * CT_IN_WIDTH - 1 downto 0);
+	-- BCT (ICE, KC705) gives 4 + 4 bits for each bin from words of 8 + 8 bits: its output is not as wide as its input.
+	signal ct_out_full_tdata: std_logic_vector(sel(CT_TYPE = BCT, CT_OUT_WIDTH, NUMBER_OF_CHANNELIZERS * CT_IN_WIDTH) - 1 downto 0);
 	signal ct_out_texp: std_logic_vector(FFT_INFO(FFT_TYPE).BINS_PER_WORD * NUMBER_OF_CHANNELIZERS * sel(EXPONENT_BITS > 0, EXPONENT_BITS + 1, 1) - 1 downto 0) := (others => '0');
 	signal ct_out_tvalid: std_logic;
 	signal ct_out_tlast: std_logic;

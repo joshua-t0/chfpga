@@ -1394,7 +1394,7 @@ begin
 						-- bin_ctr <= (others => '0');
 						word_ctr <= (others => '0');
 						play_ram_rd_addr <= (others => '0');
-					elsif busy = '1' or exp_left /= 0 or stop_cnt /= 0 then
+					elsif tx_exponents = '1' and (busy = '1' or exp_left /= 0 or stop_cnt /= 0) then -- (not with the mode off: the registers after a reset then gave frames of zeros, with no packet list)
 						-- Exponent mode: the readout is not complete. It stops here; its words that are on their way go out, the
 						-- packet in progress gets an end, the timestamp counts the set of 16 frames of that readout, and the new
 						-- readout starts STOP_CLOCKS later (see below).
@@ -1408,6 +1408,9 @@ begin
 							stop_cnt <= to_unsigned(STOP_CLOCKS, stop_cnt'length);
 						end if;
 					else
+						if busy = '1' then -- only with tx_exponents = '0': the new readout starts at once, as with EXPONENT_BITS = 0
+							overrun <= '1';
+						end if;
 						busy <= '1';
 						rd_bank_l <= rd_bank;
 						framegroup_ctr <= (others => '0');
