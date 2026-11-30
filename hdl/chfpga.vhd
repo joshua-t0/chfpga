@@ -2027,7 +2027,7 @@ begin
             constant SB: integer := CHAN_OUT_WIDTH / BINS; -- bits of a sample
             constant BB: integer := SB + EXPF_BITS; -- bits of a bin with its exponent bits
         begin
-            assert CT_TYPE = UCT and CT_LEVEL = 1 and DATA_LINK_TYPE = UPACK_CGE
+            assert CT_TYPE = UCT and CT_LEVEL = 1 and DATA_LINK_TYPE = UPACK_CGE and CORR_TYPE = NONE
                 report "The exponent mode is for the corner-turn level 1 with the packetizer (UPACK_CGE) and no correlator" severity FAILURE;
             chan_pack_gen: for i in 0 to NUMBER_OF_CHANNELIZERS - 1 generate
                 bin_pack_gen: for b in 0 to BINS - 1 generate

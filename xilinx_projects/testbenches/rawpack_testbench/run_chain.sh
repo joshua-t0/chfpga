@@ -3,8 +3,8 @@
 # a check of every frame the MAC model sent (check_frames.py).
 # Needs the Vivado environment (source setenv.sh from the repository root) and python3.
 #
-# Usage: ./run_chain.sh [GENERIC=value ...]     e.g. ./run_chain.sh SINGLE=1 RUN_TIME_US=2000
-# Generics of the MAC model are set with LINE_RATE=<bits/s> (default 100e9).
+# Usage: ./run_chain.sh [GENERIC=value ...]     e.g. ./run_chain.sh STREAM_ENABLE=1 RUN_TIME_US=2000
+# The MAC model sends at 100 Gbit/s (its generic LINE_RATE is not a generic of the testbench).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 hdl=$here/../../../hdl

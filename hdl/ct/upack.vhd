@@ -126,7 +126,9 @@ use work.chFPGA_Package.ALL;
 -- A packet can have 31 words of 32 bytes of exponents at most with EXPONENT_BITS = 2 (62 bins with one exponent for
 -- 2 frames), and 63 with EXPONENT_BITS = 3 (63 bins with one exponent for 2 frames and exponents of 4 bits); the
 -- word of zeros that makes the number even is not counted. With tx_override_data the mode is off.
--- With tx_exponents = '0' the packets are those of an entity with EXPONENT_BITS = 0, 7 clocks later.
+-- With tx_exponents = '0' the packets are those of an entity with EXPONENT_BITS = 0, 7 clocks later, after rst. After
+-- tx_reset alone, no readout starts at the end of the reset (see above): the first packets can be one set of 16 frames
+-- later than those of an entity with EXPONENT_BITS = 0.
 -- With EXPONENT_BITS = 0 the entity is as it was.
 
 entity upack is
