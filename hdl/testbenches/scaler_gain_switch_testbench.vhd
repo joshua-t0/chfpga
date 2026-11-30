@@ -5,11 +5,18 @@
 -- the late flag (gain_switch_late):
 --
 --  1. Unsynchronised mode: the bank changes at the end of the frame in progress. No late flag.
---  2. Frame-number mode with a target that is ahead: the bank changes at the end of the target frame,
---     and not before. No late flag. gain_switch_frame is the target.
---  3. Frame-number mode with a target that is past when the bank is selected: the bank changes at the
---     end of the frame in progress. Late flag. gain_switch_frame is that frame. The host clears the flag.
---  4. An old target that is not written again: the same as case 3.
+--  2. Frame-number mode with a target that is ahead, written before the bank is selected: the bank
+--     changes at the end of the target frame, and not before. No late flag. gain_switch_frame is the target.
+--  3. A target that is past when the bank is selected: the bank changes at the end of the frame in
+--     progress. Late flag. gain_switch_frame is that frame. The host clears the flag.
+--  4. The bank is selected and the target is not written again: no change of the bank (the old target
+--     does not start a switch). Then the host writes a target that is ahead: the bank changes at the
+--     end of that frame, with no late flag. This is the order of the host driver (bank, then target).
+--  5. The bank is selected, then the host writes a target that is already past: the bank changes at the
+--     end of the frame in progress, with the late flag.
+--  6. The bank is selected, then the host writes a target ahead whose first bytes, with the last
+--     bytes of the old target, are a number that is past: the bank changes at the end of the target
+--     frame, and not while the bytes of the target change (16 trials at different moments of a frame).
 --
 -- With WRAP = 1, the frame counter starts 30 frames before its limit and the target is frame 5: the
 -- bank changes at the end of frame 5, after the counter went back to zero, and not before.
@@ -111,9 +118,7 @@ begin
 
 		procedure write_target(t: unsigned(31 downto 0)) is
 		begin
-			for i in 0 to 3 loop -- control bytes 6 to 9, MSB first, one byte at a time as the host does
-				write(6 + i, to_integer(t(31 - 8 * i downto 24 - 8 * i)));
-			end loop;
+			write(6, to_integer(t), 4); -- control bytes 6 to 9, MSB first, in one command as the host driver does: one byte for each clock of the host port
 		end procedure;
 
 		-- Selects the other bank (control byte 1, bit 4)
@@ -195,15 +200,50 @@ begin
 		wait for FRAME_TIME;
 		assert late = '0' report "gain_switch_late is not cleared" severity FAILURE;
 
-		-- 4. The old target, not written again
+		-- 4. The bank, then the target (the order of the host driver). The old target does not start a switch.
 		select_other_bank;
-		wait for 2 * FRAME_TIME;
+		wait for 20 * FRAME_TIME;
 		wait until rising_edge(clk);
-		check(change_frame - 1, '1', "Old target");
+		assert changes = n report "The bank changed with a target that was not written again" severity FAILURE;
+		target := frame_ctr + 40;
+		write_target(target);
+		wait until rising_edge(clk) and frame_ctr = target; -- the target frame is in progress
+		assert changes = n report "Bank, then target: the bank changed before the target frame" severity FAILURE;
+		check(target, '0', "Bank, then target");
+
+		-- 5. The bank, then a target that is already past
+		select_other_bank;
+		wait for 5 * FRAME_TIME;
+		wait until rising_edge(clk);
+		target := frame_ctr - 3;
+		write_target(target);
+		wait for 8 * FRAME_TIME; -- the target is used when it is the same for 255 clocks: 4 of the short frames of this test
+		wait until rising_edge(clk);
+		assert changes = n + 1 report "Bank, then a target that is past: no change of the bank" severity FAILURE;
+		check(change_frame - 1, '1', "Bank, then a target that is past");
 		write(13, 16#41#);
 		write(13, 16#01#);
 
-		-- 5. Unsynchronised mode again: no late flag
+		-- 6. The bank, then a target ahead. The bytes of the target get to the register one at a time: with the first two
+		-- bytes of the new target and the last two of the old one, the register has a number that is past. The frames
+		-- are short, so in some of the trials a frame ends at that moment.
+		for trial in 0 to 15 loop
+			wait until rising_edge(clk);
+			write_target((frame_ctr - 5) or X"00010000"); -- far ahead; its two low bytes are a frame that is past
+			wait for 6 * FRAME_TIME;
+			wait until rising_edge(clk);
+			select_other_bank;
+			wait for 6 * FRAME_TIME + trial * 9 * CLK_PERIOD;
+			wait until rising_edge(clk);
+			assert changes = n report "The bank changed with a target that is far ahead" severity FAILURE;
+			target := frame_ctr + 40;
+			write_target(target);
+			wait until rising_edge(clk) and frame_ctr = target;
+			assert changes = n report "The bank changed on a part of the target (bytes of two targets)" severity FAILURE;
+			check(target, '0', "Target with new upper bytes");
+		end loop;
+
+		-- 7. Unsynchronised mode again: no late flag
 		write(2, 16#02#);
 		select_other_bank;
 		wait for 2 * FRAME_TIME;
