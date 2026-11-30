@@ -2,7 +2,7 @@
 # Compiles and runs the self-checking rawpack testbench with the Vivado simulator (xsim).
 # Needs the Vivado environment (source setenv.sh from the repository root).
 #
-# Usage: ./run.sh [GENERIC=value ...]     e.g. ./run.sh SINGLE=1 GAP_PERIOD=5 BLOCKS_PER_PACKET=90
+# Usage: ./run.sh [GENERIC=value ...]     e.g. ./run.sh STREAM_ENABLE=1 GAP_PERIOD=5 BLOCKS_PER_PACKET=90
 # Prints "RAWPACK TEST PASSED" on success. Work files go in ./work (not versioned).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

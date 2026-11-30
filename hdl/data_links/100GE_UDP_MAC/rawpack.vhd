@@ -71,7 +71,7 @@ use work.chFPGA_Package.ALL;
 -- one last word after GAP_TIMEOUT clocks. When ``enable`` is cleared, the packets in progress are
 -- completed and sent before the output is handed back.
 --
--- Packet format (all multi-byte header fields are big-endian)
+-- Packet format (all multi-byte header fields are big-endian)::
 --
 --   Bytes 0-13   Ethernet header (dest MAC, source MAC, ethertype 0x0800). Each link has its own addresses.
 --   Bytes 14-33  IPv4 header (no options, DF set, TTL 64, protocol UDP, valid header checksum)
@@ -91,7 +91,8 @@ use work.chFPGA_Package.ALL;
 --              are zero on the first packets of a run that starts from the stopped state
 --              (raw_active = 0), and after a reset.
 --       54-59  frame number (48 bits) of the first sample of the packet. Counts frames since the
---              channelizer reset, like the UCAP timestamp.
+--              channelizer reset, like the UCAP timestamp (a user reset of UCAP resets that timestamp and
+--              not this counter).
 --       60-61  word number (0-2047) of the first sample of the packet within its frame. The first
 --              sample is sample number 8 * word of that frame.
 --       62     run number: incremented every time the streams start (when they are enabled, and when

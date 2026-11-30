@@ -97,11 +97,14 @@ Bytes        Content
 47           Blocks per packet (64 samples each), as the firmware uses it
 48-53        Packet counter of this stream (48 bits). Zero on the first packet of each
              start from the stopped state, and after a reset.
-54-59        Frame number (48 bits) of the first sample; same counter as the `ucap` timestamp
+54-59        Frame number (48 bits) of the first sample: frames since the channelizer reset.
+             It is equal to the `ucap` timestamp until a user reset of `ucap`, which puts
+             the `ucap` timestamp back to zero and not this counter.
 60-61        Word number (0-2047) of the first sample in its frame. The first sample of the
              packet is sample 8 x word of that frame.
 62           Run number: incremented every time the streams start, including a restart
-             after a reset. The packet counters restart at zero at the same time.
+             after a reset. The packet counters restart at zero at the same time, if the
+             streams were completely stopped (``raw_active`` = 0) before the start.
 63           Number of bits of a sample: 12 or 14
 64...        Samples: 96 bytes per block (12 bits) or 112 bytes per block (14 bits)
 ===========  ==========================================================================
@@ -151,6 +154,8 @@ the same port, at the addresses with bit 15 set, and `SYSTEM` reports 8 GPU link
 each 100G link). Notes:
 
 - ``blocks_per_packet`` (4 to 90), ``stream_enable`` and ``sample_bits`` are taken into account only while the streams are completely stopped (status bit ``raw_active`` = 0). Host software should disable the streams and wait for ``raw_active`` to clear before changing them. A value that is written while the streams run has no effect until they are stopped.
+- The channel of each stream and the addresses of the links are used as they are written, also in a run. Write them only while the streams are stopped: a channel that changes in a run gives packets that have the new channel number with samples of the old channel, and one packet with samples of the two.
+- With samples of 12 bits the module does not check ``blocks_per_packet``: the host must keep it from 4 to 90 and even (the corriscope driver does). With 0, or with more than the FIFO of a stream can hold (170), no correct packet is sent.
 - ``sample_bits`` (control byte 54) is the number of bits of a sample: 12 (after a reset) or 14. Another value gives 12. Status byte 28 gives the number that the firmware uses, and status byte 30 bit 1 tells that the firmware can send 14-bit samples.
 - With 14-bit samples a packet must have a multiple of 4 blocks, 76 at most: 128 samples fill 7 words of 256 bits, the path to the 100G MAC takes two words at a time, and 76 blocks (8512 bytes of samples) is the largest packet for an MTU of 9000. The firmware uses the multiple of 4 below the value of ``blocks_per_packet`` (4 at least, 76 at most). Status byte 31 and byte 47 of each packet give the number that it uses. The default of 64 blocks is 4096 samples in a packet with 12 bits and with 14 bits.
 - With 14-bit samples and two streams on a link, use 16 blocks per packet or more. The sequencer of a link needs 4 clocks more than the words of a packet, so two streams of 14-bit samples need 8 blocks per packet at least; with 8 blocks the link is at 98 % of its rate (the simulation with the model of the 100G MAC has no error with 8 blocks). One stream on a link can have 4 blocks per packet.

@@ -97,8 +97,8 @@ Interface
   
 	- Bit 0: ADC overflow flag. Valid on TLAST only.
 	- Bit 1: FFT overflow flag. Valid on TLAST only.
-	- Bits 2 to (2+``FFT_BINS_PER_WORD``-1): Scaler overflow flags (one per bin). Valid throughout frame.
-	- Last bit: current gain bank. Valid on TLAST only.
+	- Bit 2: current gain bank. Valid on TLAST only. It is the bank at the moment the last word of the frame leaves the scaler: when the bank changes at the end of a frame, this bit of that frame already has the new bank.
+	- Bits 3 to (3+``FFT_BINS_PER_WORD``-1): Scaler overflow flags (one per bin). Valid throughout frame.
 
 - **Capture output AXI4-Streaming interface** (``m_axis_cap_*``): Non-blocking AXI4-Streaming interface synchronous to ``clk``. Sends user-selected data.
 
@@ -218,7 +218,7 @@ The host writes the gain table of the bank that is not in use, then selects the 
 
 **Switching at the end of a correlator integration**: When the ``switch_at_integration`` register (control byte 13 bit 7) is set to '1', the two modes above are not used. The gain bank switches at the end of the frame during which the ``integ_last_frame`` input is '1'. The correlator (``UCORR44_ARRAY``) sets that input while it has the last frame of an integration. Thus the first frame of the next integration and all the frames after it use the new bank, and no frame of the integration that ends uses it. The host does not need a frame number.
 
-This is correct only if the data takes less than one frame to go from the input of the scaler to the correlator, and ``integ_last_frame`` less than the rest of that frame to come back: the scaler and the correlator are then in the same frame when the scaler makes its decision. ``chfpga.vhd`` connects ``integ_last_frame`` only for a correlator on the same board and the same clock as the scalers (``CT_LEVEL`` = 1 with ``CT_CLK_SOURCE`` = ``ADC_CLK``, as in corr8), where the delay is the channelizer FIFO (512 words at most) and some registers, for frames of 2048 words. In the other builds the input stays at '0' and this mode never switches.
+This is correct only if the data takes less than one frame to go from the input of the scaler to the correlator, and ``integ_last_frame`` less than the rest of that frame to come back: the scaler and the correlator are then in the same frame when the scaler makes its decision. ``chfpga.vhd`` connects ``integ_last_frame`` only for a correlator on the same board and the same clock as the scalers (``CT_LEVEL`` = 1 with ``CT_CLK_SOURCE`` = ``ADC_CLK``, as in corr8), where the delay is the channelizer FIFO (512 words at most) and some registers, for frames of 2048 words. In the other builds the input stays at '0': with ``switch_at_integration`` at '1' the gain bank then never changes, in any mode, so the host must set this bit only where the correlator reports the function (``GAIN_SWITCH_SUPPORT``, status byte 5 bit 4 of ``UCORR44_ARRAY``).
 
 The status bit ``gain_switch_armed`` (status byte 18 bit 0) is '1' while ``switch_at_integration`` is set and the next gain bank is not yet the bank in use.
 
@@ -333,7 +333,7 @@ In this mode the scaler gives each bin an exponent ``e``, and the value of the b
     value = (4-bit real part + j x 4-bit imaginary part) x 2^e
 
 - ``e`` is the smallest number from 0 to 2^EXPONENT_BITS - 1 for which the real part and the imaginary part of the bin, divided by 2^e and rounded, are from -7 to 7. The real part and the imaginary part of a bin have the same exponent.
-- The rounding is that of ``rounding_mode``. Thus 7.5 x 2^e gets the exponent ``e + 1``.
+- The rounding is that of ``rounding_mode``. Thus, with a rounding mode that rounds (not the truncation), 7.5 x 2^e gets the exponent ``e + 1``; with the truncation it is 7 with the exponent ``e``.
 - A value that the 4 bits can hold has the exponent 0 and the same output bits as without the mode. There is one exception: without the symmetric saturation, the value -8 is not used in this mode (-8 is sent as -4 with the exponent 1).
 - If the largest exponent is not sufficient, the bin has the largest exponent, and each part that is not from -7 to 7 has the saturation value of the 4-bit mode (``symmetric_saturation``, ``zero_on_saturation``). The scaler overflow flag of the bin is set, and the overflow statistics count it. In this mode the flag is not set for a bin that an exponent holds.
 - The output ``m_axis_out_texp`` has ``EXPONENT_BITS`` + 1 bits for each bin of the word, in the order of the bins of ``m_axis_out_tdata``: the bin in the 8 LSBs of the data has its bits in the LSBs. They are valid with the data. With the mode off they are 0.

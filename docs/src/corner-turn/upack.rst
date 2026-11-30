@@ -26,7 +26,7 @@ Data input
 ----------
 
 - ``s_axis_in_tdata``: 256-bit input word from the F-Engine channelizer. Carries 8 channels × 8 bins × 4 bytes, organized as 4 bins per word across 8 lanes.
-- ``s_axis_in_texp``: With ``EXPONENT_BITS`` = *E* (2 or 3), the exponent of each sample of ``s_axis_in_tdata``: sample *n* is in ``tdata(8n + 7 downto 8n)`` and its exponent in ``texp(E n + E - 1 downto E n)``. Not used (1 bit for each sample) if ``EXPONENT_BITS`` = 0.
+- ``s_axis_in_texp``: With ``EXPONENT_BITS`` = *E* (2 or 3), *E* + 1 bits for each sample of ``s_axis_in_tdata``: sample *n* is in ``tdata(8n + 7 downto 8n)``, its exponent is in ``texp((E + 1) n + E - 1 downto (E + 1) n)``, and the bit above it, ``texp((E + 1) n + E)``, tells that the bin of the sample has an exponent in its scaler. Not used (1 bit for each sample) if ``EXPONENT_BITS`` = 0.
 - ``s_axis_in_tvalid``: Input valid flag. Non-blocking — the module always absorbs data when valid.
 - ``s_axis_in_tlast``: End-of-frame flag. Marks the last word of an input data frame.
 
@@ -158,7 +158,7 @@ The samples must be in two's complement (the default of the scaler). The bins wi
 - These numbers follow each other with no gap. Then zeros follow to a multiple of **64 bytes**.
 - A packet with no bin with exponents has no exponent bytes.
 
-**Why a multiple of 64 bytes.** Each packet must have an even number of 32-byte words. The path to the 100G MAC (``cge``) puts two 32-byte words in each 64-byte word of its FIFO. If a packet ends in the first half of a 64-byte word and the next packet starts on the next clock, the first word of that next packet goes in the second half of the same 64-byte word. ``cge`` then gives this word to the MAC alone, with only its upper 32 bytes enabled, and the MAC does not send the packet: the packet after a packet with an odd number of words is lost. The packets with no exponents have an even number of words (2 for the header and 4 for each data bin). The playlist can give a header of 4 words (bit 13 = 1 on a header bin): this also keeps the number even.
+**Why a multiple of 64 bytes.** Each packet must have an even number of 32-byte words. The path to the 100G MAC (``cge``) puts two 32-byte words in each 64-byte word of its FIFO. If a packet ends in the first half of a 64-byte word and the next packet starts on the next clock, the first word of that next packet goes in the second half of the same 64-byte word. ``cge`` then gives this word to the MAC alone, with only its upper 32 bytes enabled, and the MAC does not send the packet: the packet after a packet with an odd number of words is lost. The packets with no exponents have an even number of words (2 for the header and 4 for each data bin). Without the exponent mode, the playlist can give a header of 4 words (bit 13 = 1 on a header bin): this also keeps the number even. With ``tx_exponents`` = 1 a header must have 2 words: an entry with bit 13 = 1 is then a data bin for the exponents, so a header of 4 words gets exponent numbers and the packet is not the one that the host expects (the flag ``exponent_bins_mismatch`` is set).
 
 **Exponents of 2 bits in a build with exponents of 3 bits.** With ``EXPONENT_BITS`` = 3 and ``exp_field4`` = 0, the host must limit the exponents of the scalers to 3 (``exponent_max`` of each scaler): the values are then from -56 to 56. If a group of frames has an exponent above 3, the packetizer sends 3, the samples of the group have the shift of the true exponent, and the status bit ``exp_field_over`` is set: the values of that group are wrong at the receiver.
 
@@ -243,4 +243,24 @@ The end of the packet (``tlast``) is on the last word of the exponents, or on th
 - set ``exponent_enable`` of the scalers and ``tx_exponents`` together;
 - read ``exponent_bins_mismatch`` and ``overrun`` after some packets: they must be 0.
 
-With ``tx_exponents`` = 0 the packets are those of a packetizer with ``EXPONENT_BITS`` = 0, 7 clocks later.
+With ``tx_exponents`` = 0 the packets are those of a packetizer with ``EXPONENT_BITS`` = 0, 7 clocks later, after a reset of the module (``rst``). After a reset of the transmitter alone (``tx_reset``) there is one difference: see "Reset of the transmitter" above. A build with exponents starts no readout at the end of ``tx_reset``, also with the mode off, so its first packets can be one set of 16 frames later than those of a packetizer with ``EXPONENT_BITS`` = 0, and the timestamps after that are one step apart.
+
+Implementation details
+======================
+
+Principle of operations
+-----------------------
+
+The module implements a corner-turn as a memory transposition: channelizer data is written into a 4×4 UltraRAM matrix column-wise (one column per bin group, across all frames), and read out row-wise (one row per bin, across all frames simultaneously), effectively exchanging the frequency-bin and frame axes. Up to 16 consecutive frames are accumulated in one bank before the bank is swapped; the alternating-bank scheme allows readout and accumulation to proceed concurrently. A software-programmed playlist RAM drives the readout sequencer, giving full control over which bins are sent, in what order, and with what packet boundaries.
+
+Architecture
+------------
+
+The memory matrix consists of a 4×4 array of ``xpm_memory_sdpram`` instances each backed by 4 cascaded UltraRAM tiles (14-bit address, 64-bit data, ``MEMORY_PRIMITIVE=ultra``), for 16 cells total and 64 URAMs. A separate mask RAM (BRAM) holds a per-bin write-enable mask that can suppress selected input bins. The playlist RAM (auto-selected memory primitive) stores 16-bit words describing each readout step: bin address, framegroup count, end-of-packet flag, and end-of-transmission flag. The readout sequencer uses a 6-stage delay pipeline to compensate for the 5-clock UltraRAM read latency. BSB register access is bridged from ``bsb_clk`` to ``clk`` by a ``bsb_async_fifo`` at the module input, so all RAM write operations execute in the data-clock domain.
+
+Clocking
+--------
+
+All data-path logic, URAM read/write, and the playlist/mask RAM sequencer operate on the single ``clk`` domain. The BSB control interface uses a dedicated ``bsb_clk`` and is decoupled from ``clk`` through the ``bsb_async_fifo`` at the module boundary.
+
+With the exponent mode in the build, the exponents of the samples are in the byte of each 72-bit UltraRAM word that the data does not use, and in 8 more UltraRAMs (``EXPONENT_BITS`` = 2) or 16 more (``EXPONENT_BITS`` = 3). A table in distributed RAM has, for each bin, the bit that tells that the bin has exponents.
