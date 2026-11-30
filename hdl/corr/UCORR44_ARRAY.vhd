@@ -173,6 +173,7 @@ begin
     -- |         |     |  1   | rst                     | Reset status |
     -- |         |     |  2   | s_axis_data_tvalid      | Input data valid |
     -- |         |     |  3   | s_axis_data_tlast       | Input data last |
+    -- |         |     |  4   | PARALLEL_READOUT        | '1': the correlators send their records in turn |
     -- |         |  1  | 7:0  | NCHAN                   | Number of channels |
     -- |         |  2  | 7:4  | NCORR                    | Number of correlators |
     -- |         |     | 3:0  | BIN_DECIMATION_FACTOR   | Bin decimation factor |
@@ -184,6 +185,9 @@ begin
     -- |         |     | 7:6  | (not used)              | "00" |
     -- |         |12-19| 7:0  | (not used)              | 0. They were the counters of the split-sample mode. |
     -- |         | 6-11| 47:0 | integ_start             | Timestamp of the first frame of the integration in progress (the timestamp of its result packets) |
+    -- |         | 20  | 7:0  | CROSS_BITS              | N_BITS_PER_BIN = 16: bits of each part of the sum of a cross-product. 0: (4+4)-bit inputs |
+    -- |         | 21  | 7:0  | AUTO_BITS               | N_BITS_PER_BIN = 16: bits of the sum of an autocorrelation. 0: (4+4)-bit inputs |
+    -- |         | 22  | 7:0  | record format           | 1 with N_BITS_PER_BIN = 16 (see UCMAC88_ARRAY), 0 with (4+4)-bit inputs |
     -- ------------------------------------------------------------------------------
 
 	bsb_regs0: entity work.bsb_regs

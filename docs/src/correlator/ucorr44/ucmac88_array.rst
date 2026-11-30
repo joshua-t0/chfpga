@@ -46,15 +46,15 @@ has 22 bits; the result record has them sign-extended to 24 bits.
 The cell
 --------
 
-Each CMAC has two DSP48E2, for `x = a + jb` and `y = c + jd`:
+Each CMAC has two DSP48E2, for :math:`x = a + jb` and :math:`y = c + jd`:
 
-- ``dsp1``: `(a \cdot 2^{18} + b) \cdot c = ac \cdot 2^{18} + bc` (pre-adder and multiplier).
-- ``dsp2``: `(b \cdot 2^{18} - a) \cdot d` + ``dsp1`` + the sum from the RAM.
+- ``dsp1``: :math:`(a \cdot 2^{18} + b) \cdot c = ac \cdot 2^{18} + bc` (pre-adder and multiplier).
+- ``dsp2``: :math:`(b \cdot 2^{18} - a) \cdot d` + ``dsp1`` + the sum from the RAM.
 
-Without the sum from the RAM, ``dsp2`` has `V = (ac + bd) \cdot 2^{18} + (bc - ad)`: one signed number with the
-imaginary part of `x y^*` in its 18 LSBs and the real part above. ``dsp2`` accumulates `V` as one number. With
-``s_axis_xy_swap``, the pre-adders compute `a \cdot 2^{18} - b` and `b \cdot 2^{18} + a`, and the imaginary part has the
-opposite sign (`x^* y`).
+Without the sum from the RAM, ``dsp2`` has :math:`V = (ac + bd) \cdot 2^{18} + (bc - ad)`: one signed number with the
+imaginary part of :math:`x y^*` in its 18 LSBs and the real part above. ``dsp2`` accumulates :math:`V` as one number. With
+``s_axis_xy_swap``, the pre-adders compute :math:`a \cdot 2^{18} - b` and :math:`b \cdot 2^{18} + a`, and the imaginary part has the
+opposite sign (:math:`x^* y`).
 
 The sum of a cross-product has three fields in the RAM:
 
@@ -66,15 +66,15 @@ The sum of a cross-product has three fields in the RAM:
      - Contents
    * - ``IM_LOW``
      - 18
-     - The 18 LSBs of the sum of `V`: the 18 LSBs of the sum of the imaginary parts.
+     - The 18 LSBs of the sum of :math:`V`: the 18 LSBs of the sum of the imaginary parts.
    * - ``IM_HIGH``
      - 6, signed
-     - The bits above of the sum of the imaginary parts. A counter: +1 when ``IM_LOW`` passes `2^{18}` upward, -1 when
-       it passes 0 downward. The imaginary part of one product is less than `2^{16}`, so the two MSBs of ``IM_LOW``
+     - The bits above of the sum of the imaginary parts. A counter: +1 when ``IM_LOW`` passes :math:`2^{18}` upward, -1 when
+       it passes 0 downward. The imaginary part of one product is less than :math:`2^{16}`, so the two MSBs of ``IM_LOW``
        before and after the addition tell.
    * - ``RE``
      - 24, signed
-     - Bits 41:18 of the sum of `V`: the sum of the real parts plus ``IM_HIGH`` (the carries and borrows of ``IM_LOW``
+     - Bits 41:18 of the sum of :math:`V`: the sum of the real parts plus ``IM_HIGH`` (the carries and borrows of ``IM_LOW``
        go in it).
 
 So the sum of the imaginary parts is ``IM_HIGH & IM_LOW``, and the sum of the real parts is ``RE - IM_HIGH``. The
@@ -88,12 +88,12 @@ Saturation:
 - ``IM_HIGH`` stays at its largest value (31) or its smallest value (-32) when it gets there. The real part is then
   not valid, because the carries are no longer counted.
 - An autocorrelation is not negative. Its sum is in bits 18 and above of ``dsp2``, and it stays at
-  `2^{AUTO\_BITS} - 1`.
+  :math:`2^{AUTO\_BITS} - 1`.
 
 Result record
 -------------
 
-The 10-byte header, then for each product a little-endian word of `2 \cdot CROSS\_BITS + 2` bits in whole bytes: 6
+The 10-byte header, then for each product a little-endian word of :math:`2 \cdot CROSS\_BITS + 2` bits in whole bytes: 6
 bytes with ``CROSS_BITS = 22``.
 
 .. list-table::
