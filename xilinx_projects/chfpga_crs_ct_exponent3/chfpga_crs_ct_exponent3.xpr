@@ -6,7 +6,7 @@
 <Project Version="7" Minor="61" Path="/home/joshua/100G_project/chfpga_pr6/xilinx_projects/chfpga_crs_ct_exponent3/chfpga_crs_ct_exponent3.xpr">
   <DefaultLaunch Dir="$PRUNDIR"/>
   <Configuration>
-    <Option Name="Id" Val="96cd7137a89e457c8787e38c24c25215"/>
+    <Option Name="Id" Val="b299fda2ecea467e97a29d0f5c14c7ca"/>
     <Option Name="Part" Val="xczu47dr-ffvg1517-1-i"/>
     <Option Name="CompiledLibDir" Val="$PCACHEDIR/compile_simlib"/>
     <Option Name="CompiledLibDirXSim" Val=""/>
@@ -368,6 +368,12 @@
         </FileInfo>
       </File>
       <File Path="$PPRDIR/../../hdl/platforms/crs/constraints/crs_physical_constraints_ct.xdc">
+        <FileInfo>
+          <Attr Name="UsedIn" Val="synthesis"/>
+          <Attr Name="UsedIn" Val="implementation"/>
+        </FileInfo>
+      </File>
+      <File Path="$PPRDIR/../../hdl/platforms/crs/constraints/crs_physical_constraints_ct_exponent3_LOCs.xdc">
         <FileInfo>
           <Attr Name="UsedIn" Val="synthesis"/>
           <Attr Name="UsedIn" Val="implementation"/>
