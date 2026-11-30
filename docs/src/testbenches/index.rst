@@ -215,6 +215,15 @@ The firmware size is ``WORDS=2048 NPKT=128 NBINS=48 BLOCKS=2 SWEEP=4``.
 
 With ``VECTORS``, only one setting runs (one exponent for ``VEC_B`` frames; exponents of 4 bits with ``VEC_FIELD4``; all the bins, or with ``VEC_BAND`` a band of 10 % of the data bins), and the test writes two files for the decoder of the host: ``packets.hex`` (the UDP payload of the packets of the first 2 sets of 16 frames, one line for each packet, with the header as the host writes it) and ``samples.txt`` (for each sample: packet, number of the data bin in the packet, frame, input, real part, imaginary part, exponent, and 1 if the bin has exponents).
 
+upack_default
+~~~~~~~~~~~~~
+
+**File:** ``hdl/testbenches/upack_default_testbench.vhd``
+
+**Run with:** ``xilinx_projects/testbenches/upack_exponent_testbench/run_default.sh [EB=3]`` (1 minute)
+
+Self-checking test of the packetizer with the control registers of a reset and no write from the host (the transmitter is on, and the list of the bins of the packets is empty). A packetizer with the exponent mode in the build must give no end of frame, as the packetizer with ``EXPONENT_BITS`` = 0: the 100G link then sends nothing.
+
 scaler_gain_switch
 ~~~~~~~~~~~~~~~~~~
 
@@ -222,7 +231,7 @@ scaler_gain_switch
 
 **Run with:** ``xilinx_projects/testbenches/scaler_gain_switch_testbench/run.sh [WRAP=1]``
 
-Self-checking test of the switch of the scaler gain bank at a frame number: a target that is ahead (the switch is at the end of that frame and not before), a target that is past when the bank is selected (the switch is at the end of the frame in progress, with the late flag), an old target, the unsynchronised mode, and the register that has the frame of the switch. ``WRAP=1`` starts the frame counter 30 frames before its limit with a target after the limit.
+Self-checking test of the switch of the scaler gain bank at a frame number: a target that is ahead (the switch is at the end of that frame and not before), a target that is past when the bank is selected (the switch is at the end of the frame in progress, with the late flag), the bank selected before the target is written (the order of the host driver: an old target does not start a switch, and the switch is at the new target), a target that is already past when it is written, a target whose bytes change while a frame ends (16 trials), the unsynchronised mode, and the register that has the frame of the switch. ``WRAP=1`` starts the frame counter 30 frames before its limit with a target after the limit.
 
 rawpack
 ~~~~~~~
