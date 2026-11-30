@@ -46,8 +46,6 @@ entity UCORR44_ARRAY is
 		URAM_TOTAL: integer := 64; -- UltraRAMs for all the correlators (the other RAMs of the accumulators are block RAMs)
 		SOFT_NINTEG: integer := 8192; -- default integration period (number of frames)
 		SOFT_AUTOCORR_ONLY: boolean := FALSE;
-		WIDE_CROSS: boolean := FALSE; -- TRUE: the cross-products of the odd inputs with each other have 22 + 22 bits and an overflow flag, and the result records are longer (only with one clock for each bin)
-		WIDE_AUTOCORR: boolean := FALSE; -- TRUE: the autocorrelations are 36-bit unsigned numbers (only with one clock for each bin)
 		GAIN_SWITCH_SUPPORT: boolean := FALSE; -- TRUE if integ_last_frame is connected to the scalers (reported in the status bytes only)
 		PARALLEL_READOUT: boolean := FALSE; -- TRUE: the correlators are read at the same time and their records are sent in turn (only with N_BITS_PER_BIN = 16). FALSE: one correlator after the other.
 		READOUT_BINS: integer_array(0 to NCORR-1) := (others => 0); -- array of integers indicating which bin is sacrificed to the readout cycle for each correlator
@@ -183,8 +181,7 @@ begin
     -- |         |  5  | 3:0  | NCLK_PER_BIN            | Number of clocks per bin |
     -- |         |     |  4   | GAIN_SWITCH_SUPPORT     | '1': the scalers can switch their gain bank at the end of an integration |
     -- |         |     |  5   | (not used)              | '0'. It was SPLIT_SAMPLE_SUPPORT in the builds that had the split-sample mode. |
-    -- |         |     |  6   | WIDE_AUTOCORR           | '1': the autocorrelations are 36-bit unsigned numbers |
-    -- |         |     |  7   | WIDE_CROSS              | '1': the cross-products of the odd inputs have 22 + 22 bits, and a result record has one more byte for each of them |
+    -- |         |     | 7:6  | (not used)              | "00" |
     -- |         |12-19| 7:0  | (not used)              | 0. They were the counters of the split-sample mode. |
     -- |         | 6-11| 47:0 | integ_start             | Timestamp of the first frame of the integration in progress (the timestamp of its result packets) |
     -- ------------------------------------------------------------------------------
@@ -254,8 +251,7 @@ begin
     status_bytes(5)(3 downto 0) <= to_slv(NCLK_PER_BIN, 4);
     status_bytes(5)(4) <= to_std_logic(GAIN_SWITCH_SUPPORT);
     status_bytes(5)(5) <= '0'; -- was SPLIT_SAMPLE_SUPPORT
-    status_bytes(5)(6) <= to_std_logic(WIDE_AUTOCORR and NCLK_PER_BIN = 1 and BIN_DECIMATION_FACTOR = 1);
-    status_bytes(5)(7) <= to_std_logic(WIDE_CROSS and NCLK_PER_BIN = 1 and BIN_DECIMATION_FACTOR = 1);
+    status_bytes(5)(7 downto 6) <= "00";
 
     -- Bytes 20 and 21: widths of the sums of the (8+8)-bit correlator. Zero: the correlator has (4+4)-bit inputs.
     status_bytes(20) <= to_slv(sel(N_BITS_PER_BIN = 16, CROSS_BITS, 0), 8);
@@ -473,9 +469,7 @@ begin
 				SAMPLE_BITS           => N_BITS_PER_BIN,
 				CROSS_BITS            => CROSS_BITS,
 				AUTO_BITS             => AUTO_BITS,
-				READOUT_BIN           => READOUT_BINS(i),
-				WIDE_AUTOCORR         => WIDE_AUTOCORR,
-				WIDE_CROSS            => WIDE_CROSS
+				READOUT_BIN           => READOUT_BINS(i)
 				)
 			port map(
 				s_axis_tvalid => corr_in_tvalid(i),

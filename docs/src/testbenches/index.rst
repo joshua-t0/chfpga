@@ -189,7 +189,7 @@ ucorr_acc
 
 **Run with:** ``xilinx_projects/testbenches/ucorr_acc_testbench/run.sh [GENERIC=value ...]`` (15 minutes or more)
 
-Self-checking test of the correlator accumulators with frames of the real length. Three inputs are constant at full scale and five are random. The testbench has the exact sum of the power of each input in each bin and compares it with the 36-bit autocorrelations of the result packets (``WIDE=1``). ``DUMP_FILE`` writes the result records, to compare all the products with those of the design before a change (``CORR_SRC``). ``INTEG=32768 CONSTANT_ONLY=1 INTEGRATIONS=1`` checks one integration of 32768 frames at full scale (3211264).
+Self-checking test of the accumulators of the (4+4)-bit correlator with frames of the real length. Six inputs are constant at full scale and two are random. The testbench has the exact sum of the power of each input in each bin and compares it with the autocorrelations of the result packets: a sum that is more than its 18 bits can hold must be at the limit (131071) with its saturation flag. ``DUMP_FILE`` writes the result records, to compare all the products with those of the design before a change (``CORR_SRC``).
 
 ucmac88
 ~~~~~~~

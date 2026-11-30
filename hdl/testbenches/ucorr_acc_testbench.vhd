@@ -2,19 +2,16 @@
 -- 8 inputs, frames of the real length: 2048 words).
 --
 -- Inputs 0 to 3, 5 and 7 are constant at full scale (input 2 at -8 - 8j, which the 4 bits can also
--- hold). Inputs 4 and 6 are random. The cross-products of the odd inputs with each other (the wide
--- cross-products: 22 + 22 bits) are then +98, -98, +98j or -98j for each frame: the testbench checks
--- their exact sums and their overflow flag. The testbench has the exact sum of the power of each input
--- in each bin for each integration, and compares it with the autocorrelations in the result
--- packets, for the first 64 bins (and the constant inputs in all the bins). With WIDE = 1 (36-bit unsigned autocorrelations) they must be equal, with no saturation
--- flag, also when the sum is more than the 18 bits of the other products can hold (INTEG = 2100
+-- hold). Inputs 4 and 6 are random. The testbench has the exact sum of the power of each input in
+-- each bin for each integration, and compares it with the autocorrelations in the result packets,
+-- for the first 64 bins (and the constant inputs in all the bins). A sum that is more than the 18
+-- bits of a product can hold must be at the limit (131071) with its saturation flag (INTEG = 2100
 -- gives 205800 for a full-scale input). The first integration after the reset is not checked,
--- but with CONSTANT_ONLY = 1 it is the one that is checked (for one long integration:
--- INTEG = 32768 gives 3211264).
+-- but with CONSTANT_ONLY = 1 it is the one that is checked.
 --
--- DUMP_FILE gets one line for each result record (timestamp, bin, product bytes). To show that the
--- other products do not change, run the testbench on the design before the change and compare the
--- files (run.sh does that).
+-- DUMP_FILE gets one line for each result record (integration, bin, product bytes). To show that a
+-- change of the correlator files does not change the products, run the testbench on the design
+-- before the change (CORR_SRC of run.sh) and compare the files.
 --
 -- The test ends with the message "UCORR ACC TEST PASSED" or a failure.
 --
@@ -31,7 +28,6 @@ entity ucorr_acc_testbench is
 	generic (
 		INTEG: integer := 2100; -- frames in an integration (the readout needs 2048)
 		INTEGRATIONS: integer := 2; -- integrations to check
-		WIDE: integer range 0 to 1 := 1; -- 1: 36-bit unsigned autocorrelations, checked against the exact sums
 		CONSTANT_ONLY: integer range 0 to 1 := 0; -- 1: all the inputs are constant at -7 - 7j or 7 + 7j (for long integrations: no table of sums)
 		DUMP_FILE: string := ""
 	);
@@ -40,7 +36,7 @@ end ucorr_acc_testbench;
 architecture behavior of ucorr_acc_testbench is
 	constant CLK_PERIOD: time := 2.5 ns;
 	constant WORDS: integer := 2048;
-	constant RECORD_BYTES: integer := 10 + 36 * 5 + 7 * WIDE; -- with the wide cross-products: one more byte for each of the 6, and a byte of overflow flags
+	constant RECORD_BYTES: integer := 10 + 36 * 5;
 	signal clk: std_logic := '0';
 	signal clk_on: boolean := FALSE;
 	signal rst: std_logic := '1';
@@ -64,8 +60,6 @@ begin
 			NCHAN          => 8,
 			NBINS_PER_CORR => WORDS,
 			SOFT_NINTEG    => INTEG,
-			WIDE_AUTOCORR  => WIDE = 1,
-			WIDE_CROSS     => WIDE = 1,
 			READOUT_BINS   => (0 => 0),
 			INPUT_WIDTH    => 64
 		)
@@ -151,14 +145,7 @@ begin
 		variable bin, integration, expected, input_power: integer;
 		variable ts: unsigned(47 downto 0);
 		variable prod: unsigned(39 downto 0);
-		variable value: unsigned(35 downto 0);
-		type int6 is array (0 to 5) of integer;
-		constant WIDE_POS: int6 := (6, 14, 22, 27, 33, 35); -- inputs (1,3), (3,5), (5,7), (1,5), (1,7), (3,7)
-		constant WIDE_RE: int6 := (0, 0, -98, -98, 98, 0); -- x_a * conj(x_b) for each frame
-		constant WIDE_IM: int6 := (98, 98, 0, 0, 0, -98);
-		variable ext: std_logic_vector(7 downto 0);
-		variable x_re, x_im: integer;
-		variable im_same_sign: boolean := TRUE;
+		constant LIMIT: integer := 131071; -- of the 18-bit sums
 		file dump: text;
 		variable dump_open: boolean := FALSE;
 		variable l: line;
@@ -187,36 +174,11 @@ begin
 						end loop;
 						writeline(dump, l);
 					end if;
-					if WIDE = 1 then
-						-- The wide cross-products: products 6, 14, 22, 27, 33 and 35, with their MSBs in the bytes after the 36 products
-						for k in 0 to 5 loop
-							for b in 0 to 4 loop
-								prod(8 * b + 7 downto 8 * b) := unsigned(rec(10 + 5 * WIDE_POS(k) + b));
-							end loop;
-							ext := rec(10 + 180 + k);
-							assert prod(39 downto 36) = "0000" report "Flag bits set in a wide cross-product" severity FAILURE;
-							x_re := to_integer(signed(ext(7 downto 4))) * 262144 + to_integer(signed(prod(35 downto 18)));
-							x_im := to_integer(signed(ext(3 downto 0))) * 262144 + to_integer(signed(prod(17 downto 0)));
-							if 98 * INTEG > 7 * 262144 + 131071 then
-								assert rec(10 + 186)(k) = '1' report "No overflow flag on a wide cross-product that is past its limit" severity FAILURE;
-							else
-								assert rec(10 + 186)(k) = '0' report "Overflow flag on wide cross-product " & integer'image(WIDE_POS(k)) severity FAILURE;
-								assert x_re = WIDE_RE(k) * INTEG and abs x_im = abs WIDE_IM(k) * INTEG
-									report "Wide cross-product " & integer'image(WIDE_POS(k)) & ", bin " & integer'image(bin) & ": " & integer'image(x_re) & " " & integer'image(x_im) &
-									       ", expected " & integer'image(WIDE_RE(k) * INTEG) & " " & integer'image(WIDE_IM(k) * INTEG) severity FAILURE;
-								assert k = 0 or (x_im > 0) = ((WIDE_IM(k) > 0) = im_same_sign) or WIDE_IM(k) = 0 report "The signs of the imaginary parts do not agree" severity FAILURE;
-								if k = 0 then
-									im_same_sign := x_im > 0; -- product 6 expects +98j: tells the sign convention of the correlator
-								end if;
-							end if;
-						end loop;
-					end if;
-					if WIDE = 1 and (bin <= CHECK_BINS or CONSTANT_ONLY = 1) then
+					if bin <= CHECK_BINS or CONSTANT_ONLY = 1 then
 						for ch in 0 to 7 loop -- the autocorrelation of input ch is product 4 * ch
 							for b in 0 to 4 loop
 								prod(8 * b + 7 downto 8 * b) := unsigned(rec(10 + 20 * ch + b)); -- the LSB is first
 							end loop;
-							value := prod(17 downto 0) & prod(35 downto 18);
 							if ch = 2 then
 								expected := 128 * INTEG;
 							elsif CONSTANT_ONLY = 1 or (ch /= 4 and ch /= 6) then
@@ -224,15 +186,17 @@ begin
 							else
 								expected := sums(integration mod 2, bin, ch);
 							end if;
-							assert prod(39 downto 36) = "0000" report "Saturation flag on an autocorrelation" severity FAILURE;
-							assert value = expected report "Autocorrelation of input " & integer'image(ch) & ", bin " & integer'image(bin) & ", integration " & integer'image(integration) &
-								": " & integer'image(to_integer(value(30 downto 0))) & ", expected " & integer'image(expected) severity FAILURE;
+							-- The sum is where the real part is (bits 35:18, flag in bit 37); the imaginary part is zero
+							assert prod(17 downto 0) = 0 and prod(36) = '0' report "Imaginary part of an autocorrelation" severity FAILURE;
+							assert prod(37) = to_std_logic(expected >= LIMIT) report "Saturation flag of the autocorrelation of input " & integer'image(ch) & ", bin " & integer'image(bin) severity FAILURE;
+							assert to_integer(prod(35 downto 18)) = minimum(expected, LIMIT) report "Autocorrelation of input " & integer'image(ch) & ", bin " & integer'image(bin) & ", integration " & integer'image(integration) &
+								": " & integer'image(to_integer(prod(35 downto 18))) & ", expected " & integer'image(minimum(expected, LIMIT)) severity FAILURE;
 						end loop;
 					end if;
 					records <= records + 1;
 				end if;
 				if records = INTEGRATIONS * (WORDS - 1) - 1 and integration >= 1 - CONSTANT_ONLY and bin /= 0 then -- this was the last record
-					report "UCORR ACC TEST PASSED: " & integer'image(records + 1) & " result records, autocorrelations of " & integer'image(98 * INTEG) & " for a full-scale input";
+					report "UCORR ACC TEST PASSED: " & integer'image(records + 1) & " result records";
 					if dump_open then
 						file_close(dump);
 					end if;
