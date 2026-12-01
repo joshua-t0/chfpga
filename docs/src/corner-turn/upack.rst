@@ -109,15 +109,16 @@ With ``EXPONENT_BITS`` = 3 the packetizer has all the 80 UltraRAMs of the device
 - control byte 7, bit 7, ``tx_exponents``: the mode is on.
 - control byte 7, bits 6:5, ``exp_block``: log2(*B*) - 1. The values 0, 1, 2 and 3 give one exponent for each group of 2, 4, 8 and 16 frames.
 - control byte 0, bit 7, ``exp_field4`` (only with ``EXPONENT_BITS`` = 3): 1 = each exponent has 4 bits in the packet. 0 = 2 bits. This bit is in the byte that selects the target of the RAM writes (``bsb_ram_sel``, ``bsb_ram_bank``, ``bsb_ram_frame``): a write of that byte must keep it.
-- control byte 0, bit 6 is not used (in an earlier build it selected a table of bins in the packetizer).
+- control byte 0, bit 6, ``tx_offset_binary``: 1 = the 4-bit parts of the samples are offset binary (the value + 8, as the scalers give them with ``use_offset_binary``). 0 (the value after a reset) = two's complement. See "Offset binary" below. This bit is in the byte of ``exp_field4``: a write of that byte must keep it. (In an earlier build this bit selected a table of bins in the packetizer.)
 
-Change ``tx_exponents``, ``exp_block`` and ``exp_field4`` only while the transmitter is in reset (``tx_reset`` = 1). With ``tx_override_data`` = 1 the mode is off.
+Change ``tx_exponents``, ``exp_block``, ``exp_field4`` and ``tx_offset_binary`` only while the transmitter is in reset (``tx_reset`` = 1). With ``tx_override_data`` = 1 the mode is off.
 
 **Status:**
 
 - status byte 0, bit 1, ``exp_field_over``: an exponent above 3 was sent with 2 bits (see below). ``tx_reset`` clears it.
 - status byte 0, bit 2, ``exponent_bins_mismatch``: in one packet or more, the bins that got exponents were not the bins that the header of the packet gives (see "Check of the headers"). ``tx_reset`` clears it.
 - status byte 3, ``exponent_bins_mismatch_count``: the number of these packets since ``tx_reset`` (it stops at 255). This byte is only in a build with ``EXPONENT_BITS`` > 0.
+- status byte 4, ``offset_binary_support``: the value 1 in a build that has ``tx_offset_binary``. This byte is only in a build with ``EXPONENT_BITS`` > 0. Firmware before this bit has 4 status bytes and does not give the value 1 here: the host must compare the byte with 1.
 
 **Names in the host driver.** The driver of the host (corriscope, class ``UPACK``) has these fields with other names:
 
@@ -137,6 +138,10 @@ Change ``tx_exponents``, ``exp_block`` and ``exp_field4`` only while the transmi
      - ``FOUR_BIT_EXPONENTS_AVAILABLE``
    * - status byte 0 bit 6
      - ``EXPONENT_PACKET_FORMAT_2``
+   * - ``tx_offset_binary``
+     - ``TX_OFFSET_BINARY``
+   * - status byte 4 (``offset_binary_support``)
+     - ``TX_OFFSET_BINARY_AVAILABLE`` (the byte: 1 if the build has the bit)
    * - ``exp_field_over``
      - ``EXPONENT_TOO_LARGE_FOR_PACKET``
    * - ``exponent_bins_from_scalers``, ``exponent_bins_mismatch``, ``exponent_bins_mismatch_count``
@@ -198,6 +203,10 @@ The readout of a set of 16 frames must be complete when the next set is complete
 - clears the state of the exponents and starts the readout of the new set 24 clocks after it was complete.
 
 So the packets of the next sets are correct, and their timestamps are those of their frames.
+
+**Offset binary.** The scalers can give each 4-bit part in two's complement or in offset binary (``use_offset_binary`` of the scaler: the stored value is the value + 8, so the MSB is not the same and the byte of a sample of zero is 0x88). The packetizer does not read the parts as numbers, but for one operation: the division of a sample whose exponent is smaller than that of its group. That division needs to know the code. With ``tx_offset_binary`` = 1, a part *m* that is divided by 2^\ *d* is sent as ``rdiv(m xor 8, d) xor 8``, where ``rdiv`` is the division of a two's complement number with the rounding above. A part that is not divided (*d* = 0: a bin with no exponent, a sample with the exponent of its group, all the samples with ``tx_exponents`` = 0) is sent as it is, so this bit does not change it. The headers, the exponents, the lengths and the timestamps do not depend on this bit. With the same data, the data bytes with the scalers in offset binary and ``tx_offset_binary`` = 1 are the data bytes with the scalers in two's complement and ``tx_offset_binary`` = 0, each XOR 0x88. Set the bit as the scalers are set: with the scalers in offset binary and the bit at 0, each sample that is divided is wrong (-3 / 2 is sent as -6).
+
+A receiver that reads offset binary and does not allow the code 0 (the value -8) must have the scalers with the symmetric saturation (``symmetric_saturation``): the scalers then give no part of -8, with and with no exponent, and the division gives no -8 (its result is from -4 to 4).
 
 **Reset of the transmitter.** No readout starts when ``tx_reset`` goes to 0. The first readout starts when the set of 16 frames in progress is complete, and its packets have the timestamp 0. (Without the exponent mode, and in earlier builds, a readout started at the end of ``tx_reset`` when the write side was in its second bank; the next set then found it not complete, the flag ``overrun`` was set in about one reset of two, and in the exponent mode the exponents of all the packets after that were those of other bins.)
 

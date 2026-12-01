@@ -66,6 +66,7 @@ entity upack_exponent_testbench is
 		BLOCKS: integer := 3; -- sets of 16 frames that each phase checks
 		SEED: integer := 1;
 		EB: integer := 2; -- EXPONENT_BITS of the packetizer under test: 2 or 3
+		OFFSET_BINARY: integer range 0 to 1 := 0; -- 1: the 4-bit parts of the stream are offset binary (the value + 8), and tx_offset_binary = 1
 		SWEEP: integer := 16; -- resets of the transmitter in phase 4
 		VECTORS: string := ""; -- directory for the vector files (none if empty)
 		VEC_B: integer := 2; -- with VECTORS: frames that have one exponent
@@ -79,6 +80,8 @@ architecture sim of upack_exponent_testbench is
 	constant NBIN: integer := 4 * WORDS; -- bins of a frame
 	constant EF: integer := EB + 1; -- exponent bits of a sample: the bit that tells that its bin has an exponent, and the exponent
 	constant EMAX: integer := 2 ** EB - 1; -- largest exponent of a sample
+	constant OB_MASK: std_logic_vector(3 downto 0) := sel(OFFSET_BINARY = 1, std_logic_vector'("1000"), std_logic_vector'("0000")); -- two's complement to the code of a part in the stream, and back
+	constant OB_CONTROL: integer := 16#40# * OFFSET_BINARY; -- tx_offset_binary is bit 6 of control byte 0: each write of this byte has it
 	constant XBYTES: integer := sel(EB = 3, 32, 16); -- most exponent bytes of a bin (one exponent for 2 frames; exponents of 4 bits with EB = 3)
 	constant MAXLEN: integer := 64 + 128 * NBINS + 64 * ((XBYTES * NBINS + 63) / 64);
 	constant MAXW: integer := MAXLEN / 32; -- words of the longest packet
@@ -127,6 +130,8 @@ architecture sim of upack_exponent_testbench is
 	shared variable hdr: pkt_array(0 to NPKT - 1); -- the 64 header bytes of each packet (only 0 to 63 are used)
 	shared variable ref_pk: pkt_array(0 to BLOCKS * NPKT - 1); -- packets of the reference
 	shared variable ref_len: int_array_t(0 to BLOCKS * NPKT - 1);
+	type code_seen_t is array (0 to 15, 0 to 7) of boolean;
+	shared variable code_seen: code_seen_t := (others => (others => FALSE)); -- the 16 codes of a part of the stream, by the shift d of the part
 	shared variable shift_seen, tie_pos, tie_neg: int_array_t(1 to 7) := (others => 0); -- parts divided by 2^d, and the ties by the sign of the part
 	shared variable over_seen: boolean := FALSE; -- since the last reset of the dut: an exponent above 3 with exponents of 2 bits in the packets
 	shared variable pk_none, pk_pad, pk_even, bins_with, bins_without: integer := 0; -- packets with no exponent word, with a word of zeros at the end, with none
@@ -253,7 +258,7 @@ begin
 						m := integer(floor(r * 15.0)) - 7; -- -7 to 7
 						uniform(s1, s2, r);
 						if r < 0.02 then m := -8; end if; -- a value that the exponent mode of the scaler does not make
-						d(8 * n + 4 * part + 3 downto 8 * n + 4 * part) := std_logic_vector(to_signed(m, 4));
+						d(8 * n + 4 * part + 3 downto 8 * n + 4 * part) := std_logic_vector(to_signed(m, 4)) xor OB_MASK; -- as the scalers give it
 					end loop;
 					bin := 4 * w + 3 - n / 8; -- sample n of the word: column n / 8, input 7 - n mod 8
 					inp := 7 - n mod 8;
@@ -477,8 +482,10 @@ begin
 							fa := f0 + 16 * b + j;
 							w := store((fa mod RING) * WORDS + bin / 4);
 							for i in 0 to 7 loop
-								re := nib(w(8 * (sn + 7 - i) + 7 downto 8 * (sn + 7 - i) + 4));
-								im := nib(w(8 * (sn + 7 - i) + 3 downto 8 * (sn + 7 - i)));
+								re := nib(w(8 * (sn + 7 - i) + 7 downto 8 * (sn + 7 - i) + 4) xor OB_MASK); -- the value of the part
+								im := nib(w(8 * (sn + 7 - i) + 3 downto 8 * (sn + 7 - i)) xor OB_MASK);
+								code_seen(to_integer(unsigned(w(8 * (sn + 7 - i) + 7 downto 8 * (sn + 7 - i) + 4))), sel(hasx, bg(j, i) - ev(j, i), 0)) := TRUE;
+								code_seen(to_integer(unsigned(w(8 * (sn + 7 - i) + 3 downto 8 * (sn + 7 - i)))), sel(hasx, bg(j, i) - ev(j, i), 0)) := TRUE;
 								d := 0;
 								if hasx then
 									d := bg(j, i) - ev(j, i);
@@ -494,7 +501,7 @@ begin
 									re := rq(re, d);
 									im := rq(im, d);
 								end if;
-								e(pos) := std_logic_vector(to_signed(re, 4)) & std_logic_vector(to_signed(im, 4));
+								e(pos) := (std_logic_vector(to_signed(re, 4)) xor OB_MASK) & (std_logic_vector(to_signed(im, 4)) xor OB_MASK);
 								pos := pos + 1;
 								if files_open and q < 2 * NPKT then
 									write(l, q); write(l, ' '); write(l, k); write(l, ' '); write(l, j); write(l, ' '); write(l, i);
@@ -614,7 +621,7 @@ begin
 		-- the playlist (packet j is packet j mod NPKT). wrong_header: number of a packet for which these bits are wrong
 		-- (-1: none).
 		procedure program(exponents: boolean; lb: integer; field4: boolean := FALSE; np: integer := NPKT; wrong_header: integer := -1) is
-			constant c0: integer := sel(field4, 16#80#, 0); -- exp_field4 is bit 7 of control byte 0: each write of this byte has it
+			constant c0: integer := sel(field4, 16#80#, 0) + OB_CONTROL; -- exp_field4 is bit 7 of control byte 0, tx_offset_binary bit 6: each write of this byte has them
 			variable mask: slv8_array(0 to NBIN / 8 - 1);
 			variable play: slv8_array(0 to 2 * (NBINS + 1) - 1);
 			variable entry, bin, udp_len, ip_len, pn: integer;
@@ -767,7 +774,7 @@ begin
 			variable mask: slv8_array(0 to NBIN / 8 - 1) := (others => X"FF");
 		begin
 			control(1, 16#BE#);
-			control(0, 16#30#);
+			control(0, 16#30# + OB_CONTROL);
 			ram(0, mask);
 			wait until rising_edge(clk);
 			rst <= '0';
@@ -934,11 +941,18 @@ begin
 			report "Shift by " & integer'image(d) & ": " & integer'image(shift_seen(d)) & " parts, " & integer'image(tie_pos(d)) & " ties above 0, " & integer'image(tie_neg(d)) & " ties below 0";
 			assert shift_seen(d) > 0 and (tie_pos(d) > 0 or d > 3) and (tie_neg(d) > 0 or d > 4) report "No tie of each sign with a shift of " & integer'image(d) severity FAILURE;
 		end loop;
+		-- Each of the 16 codes of a part was sent with each shift (the model has the value of each one: rq(code xor
+		-- OB_MASK, d) xor OB_MASK)
+		for d in 0 to EMAX loop
+			for c in 0 to 15 loop
+				assert code_seen(c, d) report "The code " & integer'image(c) & " of a part was not in the test with a shift of " & integer'image(d) severity FAILURE;
+			end loop;
+		end loop;
 		report "Packets with no exponent word: " & integer'image(pk_none) & ", with a word of zeros after the exponents: " & integer'image(pk_pad) & ", with none: " & integer'image(pk_even)
 		     & ". Bins with exponents: " & integer'image(bins_with) & " (" & integer'image(mixed_bins) & " not in all the inputs), with none: " & integer'image(bins_without)
 		     & ". Pauses measured: " & integer'image(gaps_checked);
 		assert pk_none > 0 and pk_pad > 0 and (pk_even > 0 or NBINS < 3) and bins_with > 0 and bins_without > 0 and mixed_bins > 0 and gaps_checked > 0 report "A case of the exponent words was not in the test" severity FAILURE;
-		report "UPACK EXPONENT TEST PASSED: " & integer'image(total) & " packets, exponents of " & integer'image(EB) & " bits, " & integer'image(NPKT) & " packets of " & integer'image(NBINS) & " bins for each set of 16 frames, frames of " & integer'image(WORDS) & " words";
+		report "UPACK EXPONENT TEST PASSED: " & integer'image(total) & " packets, " & sel(OFFSET_BINARY = 1, string'("offset binary"), string'("two's complement")) & " parts, all the 16 codes with each shift, exponents of " & integer'image(EB) & " bits, " & integer'image(NPKT) & " packets of " & integer'image(NBINS) & " bins for each set of 16 frames, frames of " & integer'image(WORDS) & " words";
 		done <= TRUE;
 		wait;
 	end process main_proc;
