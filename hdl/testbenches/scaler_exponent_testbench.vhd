@@ -76,6 +76,7 @@ architecture behavior of scaler_exponent_testbench is
 	signal mode_on: boolean := FALSE; -- exponent mode of the scaler under test
 	signal rounding: integer range 0 to 2 := 2;
 	signal symmetric, zero_on_sat, offset_binary, float_gains: boolean := FALSE;
+	signal symmetric_words: integer := 0; -- words checked for no part of -8
 	signal left_shift: integer range 0 to 31 := 0;
 	type gain_table is array (0 to BINS - 1) of unsigned(15 downto 0);
 	signal gains: gain_table := (others => (others => '0'));
@@ -204,6 +205,15 @@ begin
 			end if;
 		end if;
 		assert rst = '1' or ref_tvalid /= '1' or unsigned(ref_texp) = 0 report "The scaler without the mode has an exponent that is not 0" severity FAILURE;
+		-- With the symmetric saturation no part is -8 (two's complement "1000", offset binary "0000"), with the mode on
+		-- and off: a correlator that reads offset binary does not allow the code 0.
+		if rst = '0' and dut_tvalid = '1' and symmetric then
+			for n in 0 to dut_tdata'length / 4 - 1 loop
+				assert dut_tdata(4 * n + 3 downto 4 * n) /= sel(offset_binary, std_logic_vector'("0000"), std_logic_vector'("1000"))
+					report "A part of -8 with the symmetric saturation" severity FAILURE;
+			end loop;
+			symmetric_words <= symmetric_words + 1;
+		end if;
 		for n in LATENCY_DIFF downto 2 loop
 			d(n) := d(n - 1); u(n) := u(n - 1); v(n) := v(n - 1); l(n) := l(n - 1);
 		end loop;
@@ -560,6 +570,7 @@ begin
 		assert pending = 0 report "The scaler did not give all its words" severity FAILURE;
 
 		assert words_off > 10 * FRAMES * WORDS and words_on > 20 * FRAMES * WORDS report "Not enough data checked" severity FAILURE;
+		assert symmetric_words > 10 * FRAMES * WORDS report "Not enough words with the symmetric saturation" severity FAILURE;
 		for n in 0 to EMAX + 1 loop
 			assert count_e(n) > 0 report "No bin with the exponent " & integer'image(n) severity FAILURE;
 			if n > 0 then

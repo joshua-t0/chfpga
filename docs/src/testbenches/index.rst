@@ -232,11 +232,12 @@ upack_exponent
 
 **File:** ``hdl/testbenches/upack_exponent_testbench.vhd``
 
-**Run with:** ``xilinx_projects/testbenches/upack_exponent_testbench/run.sh [EB=2] [WORDS=32] [NPKT=4] [NBINS=8] [BLOCKS=3] [SWEEP=16] [SEED=1] [VECTORS=<directory> [VEC_B=2] [VEC_BAND=TRUE] [VEC_FIELD4=TRUE]]``
+**Run with:** ``xilinx_projects/testbenches/upack_exponent_testbench/run.sh [EB=2] [OFFSET_BINARY=1] [WORDS=32] [NPKT=4] [NBINS=8] [BLOCKS=3] [SWEEP=16] [SEED=1] [VECTORS=<directory> [VEC_B=2] [VEC_BAND=TRUE] [VEC_FIELD4=TRUE]]``
 
 Self-checking test of the exponent mode of the packetizer (``upack`` with ``EXPONENT_BITS`` = 2, or 3 with ``EB=3``). The input is the stream of the corner-turn engine: random (4+4)-bit samples, each one with its exponent and with the bit of its scaler that tells that the bin has an exponent. Each of the 8 inputs has its own table of bins with an exponent. The testbench writes the mask, the headers and the playlist (the list of the bins of each packet) through the BSB interface as the host does, and compares every byte of every packet with a model of the definition:
 
 - a bin of a packet has exponents if one input or more has the bit at 1 in the last frame of the 16 frames of the packet;
+- with ``OFFSET_BINARY=1`` the parts of the stream are offset binary and ``tx_offset_binary`` is 1: a part with the code *c* and the shift *d* is sent as ``rq(c xor 8, d) xor 8`` (``rq``: the division of the model), and the headers, the exponents, the lengths and the timestamps are those of the two's complement run. Each of the 16 codes must be in the test with each shift;
 - one exponent for each group of *B* frames: the largest exponent of the group, and the division of the other samples with a tie to the even integer;
 - the exponents after the last data bin, with zeros to a multiple of 64 bytes;
 - the packet with the timestamp *T* has the frames *T* to *T* + 15, counted from the first frame after the reset.

@@ -122,7 +122,11 @@ use work.chFPGA_Package.ALL;
 -- overrun is set, the readout stops, the packet in progress gets one or two words of zeros and its end (an even
 -- number of words; it is not a correct packet, and the words of its last data bin can have wrong shifts), the
 -- timestamp counts that set of frames, and the readout of the new set starts 24 clocks later.
--- Change tx_exponents, exp_block and exp_field4 only while the transmitter is in reset (tx_reset).
+-- The 4-bit parts are two's complement numbers for the division. With the control bit tx_offset_binary they are
+-- offset binary (the value + 8, as the scalers give them with use_offset_binary): a part m of a sample that is
+-- divided is then sent as rdiv(m xor "1000") xor "1000". A part that is not divided, a header and the exponents
+-- do not change with this bit. Status byte 4 is 1 in a build that has the bit.
+-- Change tx_exponents, exp_block, exp_field4 and tx_offset_binary only while the transmitter is in reset (tx_reset).
 -- A packet can have 31 words of 32 bytes of exponents at most with EXPONENT_BITS = 2 (62 bins with one exponent for
 -- 2 frames), and 63 with EXPONENT_BITS = 3 (63 bins with one exponent for 2 frames and exponents of 4 bits); the
 -- word of zeros that makes the number even is not counted. With tx_override_data the mode is off.
@@ -177,7 +181,7 @@ end entity upack;
 architecture impl of upack is
 
 	signal control_bytes: slv8_array(0 to 7);
-	signal status_bytes: slv8_array(0 to sel(EXPONENT_BITS > 0, 3, 2));
+	signal status_bytes: slv8_array(0 to sel(EXPONENT_BITS > 0, 4, 2));
 
 	signal cmd_dat_int_tdata: std_logic_vector(7 downto 0);
 	signal cmd_dat_int_tvalid: std_logic;
@@ -239,6 +243,7 @@ architecture impl of upack is
 	signal exp_field_over: std_logic := '0'; -- an exponent above 3 was sent as 3 (exponents of 2 bits in the packets). Stays until tx_reset
 	signal tx_exponents: std_logic; -- '1': one exponent for each group of B frames, and the exponents at the end of the packets
 	signal exp_block: unsigned(1 downto 0); -- log2(B) - 1: 0 to 3 for one exponent for 2, 4, 8, 16 frames
+	signal tx_offset_binary: std_logic; -- '1': the 4-bit parts are offset binary. The division needs two's complement
 	-- Stream that is written in the buffer
 	signal wr_tdata: std_logic_vector(255 downto 0);
 	signal wr_tvalid, wr_tlast: std_logic;
@@ -300,7 +305,7 @@ begin
 	-- |  Page   | Addr|Bit(s)|     Name             | Description                   |
 	-- |---------|-----|------|----------------------|-------------------------------|
 	-- | CONTROL |  0  |  7   | exp_field4           | '1': exponents of 4 bits in the packets (32 bits for the 8 inputs of a group of frames). '0': exponents of 2 bits (16 bits). EXPONENT_BITS = 3 only |
-	-- |         |     |  6   | (not used)           | (was bsb_exp_table: the packetizer has no table of bins any more; the scalers tell which bins have an exponent) |
+	-- |         |     |  6   | tx_offset_binary     | '1': the 4-bit parts of the samples are offset binary (the value + 8), '0': two's complement. For the division of the samples in the exponent mode only (EXPONENT_BITS > 0) |
 	-- |         |     |  5   | bsb_ram_sel          | Write data target: 0=data buffer, 1=playlist/mask buffer |
 	-- |         |     |  4   | bsb_ram_bank          | If bsb_ram_sel=0, selects rd/wr bank; if bsb_ram_sel=1, selects playlist memory (0) or mask memory (1) |
 	-- |         |     | 3:0  | bsb_ram_frame         | Frame number |
@@ -327,6 +332,7 @@ begin
 	-- |         |  1  | 7:0  | in_frame_ctr           | Input frame counter |
 	-- |         |  2  | 7:0  | out_frame_ctr          | Output frame counter |
 	-- |         |  3  | 7:0  | exponent_bins_mismatch_count | Packets with exponent_bins_mismatch since tx_reset (stops at 255). The byte is only there with EXPONENT_BITS > 0 |
+	-- |         |  4  | 7:0  | offset_binary_support | 1: the build has tx_offset_binary. The byte is only there with EXPONENT_BITS > 0 (firmware before this bit has 4 status bytes: it does not give 1 here) |
 	-- | RAM     | 0-65535 | - | Data/Playlist/Mask RAM | RAM for data buffer, playlist, or mask depending on bsb_ram_sel and bsb_ram_bank |
 	-- ------------------------------------------------------------------------------
 
@@ -393,6 +399,7 @@ begin
 	tx_exponents <= (control_bytes(7)(7) and not tx_override_data) when EXP else '0'; -- not with the test pattern of tx_override_data
 	exp_block <= unsigned(control_bytes(7)(6 downto 5));
 	exp_field4 <= control_bytes(0)(7) when FIELD4 else '0';
+	tx_offset_binary <= control_bytes(0)(6) when EXP else '0';
 
 	-- STATUS byte 0
 	status_bytes(0)(0) <= overrun;
@@ -404,6 +411,7 @@ begin
 	status_bytes(0)(3) <= to_std_logic(EXP);
 	st3_gen: if EXP generate
 		status_bytes(3) <= std_logic_vector(exponent_bins_mismatch_count);
+		status_bytes(4) <= X"01"; -- offset_binary_support
 	end generate st3_gen;
 
 	-- STATUS byte 1
@@ -1012,6 +1020,7 @@ begin
 			variable m16, grp: std_logic_vector(EW - 1 downto 0);
 			variable ef, ch: std_logic_vector(8 * EW - 1 downto 0);
 			variable ecur, es, dd: unsigned(EB - 1 downto 0);
+			variable qv: std_logic_vector(3 downto 0);
 			variable ev: std_logic_vector(EB - 1 downto 0);
 			variable cw: std_logic_vector(255 downto 0); -- the exponent numbers of the bin as they are sent, the first one in the MSBs
 			variable over: std_logic;
@@ -1276,6 +1285,11 @@ begin
 
 					-- Stage d1: for each sample, the exponent of its group minus its own exponent
 					d1_tdata <= dl_tdata(6);
+					if tx_offset_binary = '1' then -- offset binary: to two's complement for the division (the MSB of each part)
+						for n in 0 to 63 loop
+							d1_tdata(4 * n + 3) <= not dl_tdata(6)(4 * n + 3);
+						end loop;
+					end if;
 					d1_valid <= dl_valid(6);
 					d1_last <= dl_last(6);
 					d1_xv <= dl_xv(6);
@@ -1295,8 +1309,13 @@ begin
 					for f in 0 to 3 loop
 						for i in 0 to 7 loop
 							hi := 255 - 64 * f - 8 * i;
-							m_axis_out_tdata(hi downto hi - 3) <= rdiv(d1_tdata(hi downto hi - 3), d1_d(EB * (8 * f + i) + EB - 1 downto EB * (8 * f + i)));
-							m_axis_out_tdata(hi - 4 downto hi - 7) <= rdiv(d1_tdata(hi - 4 downto hi - 7), d1_d(EB * (8 * f + i) + EB - 1 downto EB * (8 * f + i)));
+							-- (with tx_offset_binary: back to offset binary. A word that is not divided, as a header, has no change)
+							qv := rdiv(d1_tdata(hi downto hi - 3), d1_d(EB * (8 * f + i) + EB - 1 downto EB * (8 * f + i)));
+							qv(3) := qv(3) xor tx_offset_binary;
+							m_axis_out_tdata(hi downto hi - 3) <= qv;
+							qv := rdiv(d1_tdata(hi - 4 downto hi - 7), d1_d(EB * (8 * f + i) + EB - 1 downto EB * (8 * f + i)));
+							qv(3) := qv(3) xor tx_offset_binary;
+							m_axis_out_tdata(hi - 4 downto hi - 7) <= qv;
 						end loop;
 					end loop;
 					if d1_xv = '1' then
