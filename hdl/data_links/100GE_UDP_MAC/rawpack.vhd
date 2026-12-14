@@ -19,7 +19,7 @@ use work.chFPGA_Package.ALL;
 
 -- Streams raw ADC samples of up to four channels as UDP packets for one or two 100G MACs (``cge``).
 -- Each sample is sent as 12 bits (the 14-bit ADC sample rounded to its 12 most significant bits), or
--- as 14 bits (the ADC sample as it is). The control register ``sample_bits`` selects the number of
+-- as 14 bits (the ADC sample as it is; a scaler value with more bits is rounded to 14 bits). The control register ``sample_bits`` selects the number of
 -- bits at run time.
 --
 -- Each packet holds the samples of ONE channel. Each channel is a packet stream: streams A, B, C
@@ -81,7 +81,7 @@ use work.chFPGA_Package.ALL;
 --       42-43  magic 0x5241 ("RA")
 --       44     format version (4 = one channel in each packet, up to 4 streams, sample width in byte 63)
 --       45     flags: bit 0 = data source of the channel of this packet,
---                     bit 1 = the samples are rounded (0: truncated),
+--                     bit 1 = the samples are rounded (1 with 12 and 14 bits; 0 in earlier builds with 14 bits: cut),
 --                     bits 5:2 = streams that are sent (bit 2 = stream A ... bit 5 = stream D),
 --                     bit 7 = internal FIFO overflow (sticky)
 --       46     bits 2:0 = channel number (0-7) of the samples of this packet,
@@ -109,9 +109,9 @@ use work.chFPGA_Package.ALL;
 -- x(t+1), x(t+2), ... 12 bits: every 2 samples fill exactly 3 bytes, and a sample value is the 14-bit
 -- ADC sample divided by 4 and rounded to the nearest integer (signed, -2048 to 2047; a half goes up,
 -- and 2047.5 and more give 2047). 14 bits: every 4 samples fill exactly 7 bytes, and a sample value
--- is the 14-bit ADC sample (signed, -8192 to 8191): the 14 most significant bits of the 16-bit field
--- of the capture bus, for any data source (the 2 bits below are dropped, not rounded; the ADC source
--- has no information there). The first
+-- is the 14-bit ADC sample (signed, -8192 to 8191): the 16-bit field of the capture bus rounded to 14
+-- bits in the same way (a half goes up, 8191 stays). An ADC sample has zeros in the 2 bits below, so it
+-- does not change; a scaler value with more bits gets the nearest 14-bit value. The first
 -- packets after ``enable`` start on the first word of a frame. With the default 64 blocks per
 -- packet, a packet holds 4096 samples and a frame of 16384 samples is exactly 4 packets of each
 -- stream. The packets of all streams with the same packet counter cover the same time.
@@ -412,7 +412,7 @@ begin
 	-- |         |      | 7:4  | number_of_links     | 100G links in this firmware (1 or 2)      |
 	-- |         | 28   | 7:0  | sample_bits         | Bits in each sample (12 or 14): the setting that the module has taken |
 	-- |         | 29   | 7:0  | format_version      | Packet format version (4)                 |
-	-- |         | 30   |  0   | rounded             | '1': the samples are rounded (12 bits). '0': the bits below the sample are dropped (14 bits: an ADC sample has none). |
+	-- |         | 30   |  0   | rounded             | '1': the samples are rounded, with 12 and with 14 bits. (In earlier builds '0' with 14 bits: the bits below were dropped.) |
 	-- |         |      |  1   | sample_bits_14_support | '1': the firmware can send 14-bit samples (control register ``sample_bits``) |
 	-- |         | 31   | 7:0  | blocks_per_packet   | The value that the module has taken (with 14-bit samples: a multiple of 4, 76 at most) |
 	-- ------------------------------------------------------------------------------------------
@@ -458,7 +458,7 @@ begin
 		status_bytes(27) <= to_slv(NUMBER_OF_LINKS, 4) & to_slv(NUMBER_OF_STREAMS, 4);
 		status_bytes(28) <= sample_bits_byte;
 		status_bytes(29) <= FORMAT_VERSION;
-		status_bytes(30) <= (0 => not samples_14_bits, 1 => '1', others => '0');
+		status_bytes(30) <= (0 => '1', 1 => '1', others => '0');
 		status_bytes(31) <= std_logic_vector(blocks_per_packet);
 	end process status_proc;
 
@@ -570,7 +570,7 @@ begin
 				port_src_eff := unsigned(port_src(l)) + unsigned(packet_ctr(s)(7 downto 0) and unsigned(src_port_mask));
 				port_dest_eff := unsigned(port_dest(l)) + (s mod STREAMS_PER_LINK); -- each stream has its own port
 				udp_header := std_logic_vector(port_src_eff) & std_logic_vector(port_dest_eff) & std_logic_vector(udp_length) & X"0000";
-				flags := (0 => src(s), 1 => not samples_14_bits, 7 => fifo_overflow_sticky, others => '0'); -- bit 1: the samples are rounded (12 bits)
+				flags := (0 => src(s), 1 => '1', 7 => fifo_overflow_sticky, others => '0'); -- bit 1: the samples are rounded (12 and 14 bits; in earlier builds 14 bits were cut)
 				flags(5 downto 2) := stream_mask;
 				chan_byte := '0' & to_slv(s, 3) & '0' & std_logic_vector(sel(s));
 				-- The packet counter, the frame and word numbers and the run number are set when the packet is sent
@@ -610,6 +610,7 @@ begin
 		variable s0: integer range 0 to NUMBER_OF_SOURCES - 1;
 		variable hi: integer;
 		variable x: signed(BITS_PER_SAMPLE - 1 downto 0);
+		variable x14: signed(ADC_SAMPLE_BITS - 1 downto 0);
 	begin
 		if rising_edge(clk) then
 			for s in 0 to NUMBER_OF_STREAMS - 1 loop
@@ -633,8 +634,14 @@ begin
 						x := x + 1;
 					end if;
 					pr(s)((n + 1) * BITS_PER_SAMPLE - 1 downto n * BITS_PER_SAMPLE) <= std_logic_vector(x);
-					-- 14-bit samples: the 14 MSBs of the capture bus sample, with no change
-					pr14(s)((n + 1) * ADC_SAMPLE_BITS - 1 downto n * ADC_SAMPLE_BITS) <= ch0(s)(hi downto hi - ADC_SAMPLE_BITS + 1);
+					-- 14-bit samples: rounded in the same way. An ADC sample has 14 bits and zeros below, so it does not
+					-- change. A scaler value (the capture modes with more bits) was cut to 16 bits in the scaler: this
+					-- rounding gives it the nearest 14-bit value (cut, then a half up, is a half up of the whole value).
+					x14 := signed(ch0(s)(hi downto hi - ADC_SAMPLE_BITS + 1));
+					if ch0(s)(hi - ADC_SAMPLE_BITS) = '1' and x14 /= to_signed(2 ** (ADC_SAMPLE_BITS - 1) - 1, ADC_SAMPLE_BITS) then
+						x14 := x14 + 1;
+					end if;
+					pr14(s)((n + 1) * ADC_SAMPLE_BITS - 1 downto n * ADC_SAMPLE_BITS) <= std_logic_vector(x14);
 				end loop;
 			end loop;
 			vr <= v0;

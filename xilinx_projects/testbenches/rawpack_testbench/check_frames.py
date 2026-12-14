@@ -5,9 +5,9 @@ Each file holds the frames of one 100G link. Verifies, for every frame: the Ethe
 headers (lengths, IP checksum), the raw stream header (format 4), that the packet counter and the
 timestamps of each stream are contiguous (no packet lost anywhere in the chain), and every sample
 against the testbench pattern: sample number t of channel c has the 14-bit value
-(t * (2c + 3) + 1000c) mod 16384 at the input. The header gives the number of bits of a sample: 12
-(the sample rounded or truncated, as the header says) or 14 (the sample as it is; such a frame must
-have an even number of 32-byte words).
+(t * (2c + 3) + 1000c) mod 16384 at the input, and the 2 bits below it are (t + c) mod 4. The header
+gives the number of bits of a sample: 12 or 14, each the 16-bit field rounded (a half goes up; the
+flag 'rounded' must be 1). A frame of 14-bit samples must have an even number of 32-byte words.
 
 Verifies, over all the files: that a stream is on its link (streams A and B on the first file,
 C and D on the second), and that the packets of all streams with the same packet counter start on
@@ -34,13 +34,13 @@ UPSTREAM_WORDS = 194
 NAMES = 'ABCD'
 
 
-def reduce_sample(value, rounded):
-    """ The 12-bit number sent for a 14-bit sample (two's complement, as an unsigned 12-bit value). """
-    if value >= 8192:
-        value -= 16384
-    if rounded:
-        value += 2
-    return min(value >> 2, 2047) & 0xFFF
+def reduce_sample(field, bits):
+    """ The number sent for a 16-bit field of the capture bus with ``bits`` (12 or 14) bits: rounded, a half
+    goes up, the largest value stays (two's complement, as an unsigned number of ``bits`` bits). """
+    if field >= 32768:
+        field -= 65536
+    step = 1 << (16 - bits)
+    return min((field + step // 2) // step, (1 << (bits - 1)) - 1) & ((1 << bits) - 1)
 
 
 def check(paths, min_packets=1, upstream=0, sample_bits=None):
@@ -102,8 +102,10 @@ def check(paths, min_packets=1, upstream=0, sample_bits=None):
                 if flags & 0xC0:
                     fail(f'error flags set (0x{flags:02X})')
                 rounded = bool(flags & 2)
-                if bits == 14 and (rounded or len(frame) % 64 or blocks % 4):
-                    fail(f'14-bit samples: rounded flag {rounded}, {len(frame) / 32:g} words, {blocks} blocks (expected not rounded, an even number of words, a multiple of 4 blocks)')
+                if not rounded:
+                    fail('the flag rounded is 0')
+                if bits == 14 and (len(frame) % 64 or blocks % 4):
+                    fail(f'14-bit samples: {len(frame) / 32:g} words, {blocks} blocks (expected an even number of words, a multiple of 4 blocks)')
                 mask = (flags >> 2) & 0xF
                 stream, chan = (chan_byte >> 4) & 7, chan_byte & 7
                 if not mask & (1 << stream):
@@ -143,9 +145,7 @@ def check(paths, min_packets=1, upstream=0, sample_bits=None):
                     for k in range(8 * group // bits):
                         got = (w >> (bits * k)) & ((1 << bits) - 1)
                         t = first_sample + i
-                        expected = (t * (2 * chan + 3) + 1000 * chan) % 16384
-                        if bits == 12:
-                            expected = reduce_sample(expected, rounded)
+                        expected = reduce_sample(((t * (2 * chan + 3) + 1000 * chan) % 16384) * 4 + (t + chan) % 4, bits)
                         if got != expected:
                             fail(f'sample {i} (channel {chan}, t={t}): got {got}, expected {expected}')
                         i += 1

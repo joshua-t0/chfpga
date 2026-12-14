@@ -116,6 +116,13 @@ architecture behavior of rawpack_testbench is
 		return std_logic_vector(to_unsigned((t * (2 * chan + 3) + chan * 1000) mod 16384, 14));
 	end function;
 
+	-- The 2 bits below the 14-bit sample in the 16-bit field of the capture bus: all four values, so that the 14-bit
+	-- rounding (a half goes up) is checked in each case. (An ADC sample has zeros there; a scaler value has data.)
+	function sample_low(chan: integer; frame: integer; word: integer; s: integer) return std_logic_vector is
+	begin
+		return std_logic_vector(to_unsigned(((frame * WORDS_PER_FRAME + word) * 8 + s + chan) mod 4, 2));
+	end function;
+
 	-- The number of blocks of 64 samples that the module puts in a packet. With 14-bit samples it is
 	-- a multiple of 4 (an even number of 256-bit words in a packet), from 4 to 76.
 	function packet_blocks(bits: integer; blocks: integer) return integer is
@@ -220,7 +227,7 @@ begin
 			if valid then
 				for c in 0 to 7 loop
 					for s in 0 to 7 loop
-						raw_tdata(c)(16 * (7 - s) + 15 downto 16 * (7 - s)) <= sample_value(c, frame, word, s) & "11"; -- first sample in the MSBs, as on the UCAP bus
+						raw_tdata(c)(16 * (7 - s) + 15 downto 16 * (7 - s)) <= sample_value(c, frame, word, s) & sample_low(c, frame, word, s); -- first sample in the MSBs, as on the UCAP bus
 					end loop;
 				end loop;
 				raw_tlast <= (others => to_std_logic(word = WORDS_PER_FRAME - 1));
@@ -592,7 +599,7 @@ begin
 						-- Raw stream header
 						assert be(42, 2) = 16#5241# report "Bad magic" severity FAILURE;
 						assert pkt(44) = 4 report "Bad format version" severity FAILURE;
-						assert pkt(45) = SOURCE + 2 * to_integer(unsigned'("" & to_std_logic(cur_bits = 12))) + 4 * cur_mask report "Bad flags: " & integer'image(pkt(45)) severity FAILURE; -- bit 1: rounded (12 bits only)
+						assert pkt(45) = SOURCE + 2 + 4 * cur_mask report "Bad flags: " & integer'image(pkt(45)) severity FAILURE; -- bit 1: rounded (12 bits only)
 						assert pkt(46) = 16 * stream + chan report "Bad channel byte: " & integer'image(pkt(46)) severity FAILURE;
 						assert pkt(47) = pkt_blocks report "Bad blocks_per_packet: " & integer'image(pkt(47)) severity FAILURE;
 						assert be(48, 3) = 0 and be(51, 3) = expected_ctr report "Bad packet counter: " & integer'image(be(51, 3)) severity FAILURE;
@@ -624,7 +631,11 @@ begin
 							t_s := i mod 8;
 							sample14 := sample_value(chan, t_word / WORDS_PER_FRAME, t_word mod WORDS_PER_FRAME, t_s);
 							if cur_bits = 14 then
-								expected := sample14; -- the ADC sample as it is
+								-- the 16-bit field rounded to 14 bits: a half goes up, 8191 stays
+								expected := sample14;
+								if sample_low(chan, t_word / WORDS_PER_FRAME, t_word mod WORDS_PER_FRAME, t_s)(1) = '1' and signed(sample14) /= 8191 then
+									expected := std_logic_vector(signed(sample14) + 1);
+								end if;
 							else
 								expected := "00" & reduced(sample14);
 							end if;
