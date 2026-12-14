@@ -11,7 +11,7 @@ Overview
 
 `rawpack` streams raw ADC samples of one to four channels over the 100G Ethernet links as UDP
 packets. It sends each sample with 12 bits (the 14-bit ADC sample rounded to 12 bits) or with 14
-bits (the ADC sample with no change). The register ``sample_bits`` selects the number of bits at
+bits (the ADC sample with no change; a scaler value with more bits is rounded to 14 bits). The register ``sample_bits`` selects the number of bits at
 run time; it is 12 after a reset. Each packet holds the samples of one channel. Each channel is a packet stream: streams A, B, C and D. A
 receiver gets contiguous samples of a channel from each packet, and separates the streams with
 the UDP destination port or with the stream number of the header.
@@ -59,7 +59,7 @@ With the headers, the preamble and the gap between two frames, two streams of 14
 
 For each stream, two consecutive input words (16 samples) are joined, and a gearbox packs these
 into 256-bit words: 64 samples of 12 bits fill 3 words, and 128 samples of 14 bits fill 7 words.
-The 12-bit samples are rounded first. Each stream has a block RAM FIFO (512
+The samples are rounded first (to 12 or 14 bits). Each stream has a block RAM FIFO (512
 words) that holds its packets until they are sent. Each link has a sequencer: a packet is sent
 when it is complete in its FIFO, and the streams of the link take turns, a packet of the first
 stream, then the packet of the second stream that covers the same time. All the enabled streams
@@ -90,7 +90,7 @@ Bytes        Content
 42-43        Magic number 0x5241 ("RA")
 44           Format version (4)
 45           Flags: bit 0 = data source of the channel of this packet, bit 1 = the samples
-             are rounded (1 with 12-bit samples, 0 with 14-bit samples), bits 5:2 = streams
+             are rounded (1; in earlier builds 0 with 14-bit samples), bits 5:2 = streams
              that are sent (bit 2 = A ... bit 5 = D), bit 7 = internal FIFO overflow (sticky)
 46           Bits 2:0 = channel number of the samples of this packet. Bits 6:4 = stream:
              0 = A, 1 = B (link 0), 2 = C, 3 = D (link 1).
@@ -117,9 +117,13 @@ The sample area is a little-endian bit stream: stream bit *n* is bit (*n* mod 8)
   divided by 4 and rounded to the nearest integer (signed, -2048 to 2047; a half goes up, and the
   largest value does not wrap).
 - **14 bits:** every 4 samples fill exactly 7 bytes. A sample value is the 14-bit ADC sample
-  (signed, -8192 to 8191). The firmware takes the 14 most significant bits of the 16-bit field of
-  the capture bus for any data source. The 2 bits below are dropped and not rounded: an ADC
-  sample has no information there.
+  (signed, -8192 to 8191). The firmware rounds the 16-bit field of the capture bus to 14 bits in the
+  same way as to 12 bits (a half goes up, 8191 stays). An ADC sample has zeros in the 2 bits below,
+  so it does not change. A scaler value has more bits (for example ``'fft_gain'``, the value after the
+  gain): the scaler cuts it to 16 bits, and the rounding here then gives the nearest 14-bit value of
+  the whole value, with no bias. In earlier builds the 2 bits were dropped: the scaler values were
+  then low by half a step on average, and the flag ``rounded`` (byte 45, bit 1) was 0 with 14 bits.
+  It is now always 1: a receiver can tell the two from it.
 
 The samples of a packet are in time order and belong
 to one channel. A block is 64 samples. The first packets after the stream is enabled start on the

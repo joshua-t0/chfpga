@@ -70,6 +70,13 @@ architecture behavior of rawpack_cge_testbench is
 		return std_logic_vector(to_unsigned((t * (2 * chan + 3) + chan * 1000) mod 16384, 14));
 	end function;
 
+	-- The 2 bits below the 14-bit sample in the 16-bit field of the capture bus: all four values, so that the 14-bit
+	-- rounding (a half goes up) is checked in each case. (An ADC sample has zeros there; a scaler value has data.)
+	function sample_low(chan: integer; frame: integer; word: integer; s: integer) return std_logic_vector is
+	begin
+		return std_logic_vector(to_unsigned(((frame * WORDS_PER_FRAME + word) * 8 + s + chan) mod 4, 2));
+	end function;
+
 begin
 
 	clk <= not clk after CLK_PERIOD / 2 when not done;
@@ -186,7 +193,7 @@ begin
 			raw_tvalid <= "11";
 			for c in 0 to 7 loop
 				for s in 0 to 7 loop
-					raw_tdata(c)(16 * (7 - s) + 15 downto 16 * (7 - s)) <= sample_value(c, frame, word, s) & "11"; -- first sample in the MSBs, as on the UCAP bus
+					raw_tdata(c)(16 * (7 - s) + 15 downto 16 * (7 - s)) <= sample_value(c, frame, word, s) & sample_low(c, frame, word, s); -- first sample in the MSBs, as on the UCAP bus
 				end loop;
 			end loop;
 			raw_tlast <= (others => to_std_logic(word = WORDS_PER_FRAME - 1));
